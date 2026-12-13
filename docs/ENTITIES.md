@@ -389,6 +389,7 @@ Attributes of `camera.<P>_map` (the page reads all of these) [observed keys]:
 | `completed_segments`, `pending_segments` | lists of room ids: the one-element items of tail `combinecleanedarea` and `combinenotcleanedarea` of the newest live frame [Tasshack: `_split_combined_areas`]; null when no task is open |
 | `updated_at` | ISO time of the last **image** change. The page reloads the image when this changes, so pose updates must not touch it |
 | `map_id` | saved map id (header) |
+| `floor_plan` | `{"rooms": {"<id>": [[x0, y0, x1, y1], …]}, "doors": [[x0, y0, x1, y1], …]}`: the saved map's `walls_info` outlines (current, moved coordinates; whole mm) of the rooms in `rooms` that are not hidden (`delsr`), and the doors. Null when the map has no readable `walls_info`. Built once per saved-map change, so a pose update sends the same value. Read by the dashboard card (`dashboard/mova-card.js`) |
 
 `vacuum.<P>` gets `completed_segments` and `current_segment` from the same model. `sensor.<P>_current_room` state = the room `name`; `room_icon` is a fixed `mdi:home-outline` [inferred; nobody reads it].
 

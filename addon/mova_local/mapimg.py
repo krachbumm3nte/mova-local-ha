@@ -342,12 +342,13 @@ def current_room(saved, pos):
     return min(inside)[1] if inside else None
 
 
-def camera_attributes(saved, live, on_dock, task_open):
+def camera_attributes(saved, live, on_dock, task_open, floor_plan=None):
+    """floor_plan: mapdata.compact_floor_plan of the saved map (room outlines and doors in mm), or None."""
     completed, pending = segments(live, task_open)
     return {"rooms": saved.rooms, "calibration_points": saved.calibration,
             "vacuum_position": vacuum_position(saved, live, on_dock), "charger_position": saved.charger,
             "completed_segments": completed, "pending_segments": pending,
-            "updated_at": saved.updated_at, "map_id": saved.map_id}
+            "updated_at": saved.updated_at, "map_id": saved.map_id, "floor_plan": floor_plan}
 
 
 def vacuum_attributes(saved, live, on_dock, task_open):

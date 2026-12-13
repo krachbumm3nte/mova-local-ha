@@ -13,7 +13,7 @@ from test_config import REQUIRED, write
 from test_discovery import BASE, ha_ctx
 from test_discovery_all import P, PREFIX, SHADOW, by_entity, push
 from test_forward import saved_list, write_saved
-from test_mapimg import A_ID, B_ID, ROWS, make_frame
+from test_mapimg import A_ID, B_ID, ROWS, make_frame, seg_inf_default
 
 from mova_local import commands, discovery, frames, mapimg
 from mova_local.config import ConfigError, load
@@ -60,6 +60,7 @@ def test_camera_config_image_once_and_pose_attributes(tls_files, tmp_path):
             assert set(first["rooms"]) == {str(A_ID), str(B_ID)} and first["map_id"] == 3
             assert first["vacuum_position"] is None and first["updated_at"]
             assert len(first["calibration_points"]) == 3
+            assert first["floor_plan"] is None  # the synthetic map has no walls_info
             await live(c, IN_B)
             await ha.until(lambda: json.loads(ha.retained[ATTRS])["vacuum_position"] is not None)
             after = json.loads(ha.retained[ATTRS])
@@ -91,6 +92,39 @@ def test_image_again_only_when_the_picture_changes(tls_files, tmp_path):
             assert len(image_pubs(ha)) == 2
             assert json.loads(ha.retained[ATTRS])["updated_at"] == second["updated_at"]
     run(go())
+
+
+def test_floor_plan_attribute_of_shown_rooms(tls_files, tmp_path):
+    walls = [[0, 0, 500, 0], [500, 0, 500, 500], [500, 500, 0, 500], [0, 500, 0, 0]]
+    rooms = [{"i": rid, "w": [[0, *w, 0, 0] for w in walls]} for rid in (A_ID, B_ID, 12)]  # 12: no pixels
+    tail = {"seg_inf": seg_inf_default(), "walls_info": {"fixVersion": 1, "storeys": [{"r": rooms, "d": []}]}}
+    save(tmp_path, make_frame(tail=tail))
+
+    async def go():
+        async with ha_ctx(tls_files, tmp_path, **SHADOW) as (ha, (app, c, aport, bport)):
+            await ha.until(lambda: ATTRS in ha.retained)
+            plan = json.loads(ha.retained[ATTRS])["floor_plan"]
+            assert plan == {"rooms": {str(A_ID): walls, str(B_ID): walls}, "doors": []}
+            hidden = {**tail, "delsr": [B_ID]}
+            save(tmp_path, make_frame(tail=hidden))
+            await ha.until(lambda: set(json.loads(ha.retained[ATTRS])["floor_plan"]["rooms"]) == {str(A_ID)})
+    run(go())
+
+
+def test_unreadable_floor_plan_keeps_the_camera(tls_files, tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger="mova_local.discovery")
+
+    def broken(*a, **k):
+        raise KeyError("x")
+    monkeypatch.setattr(discovery.mapdata, "compact_floor_plan", broken)
+    save(tmp_path)
+
+    async def go():
+        async with ha_ctx(tls_files, tmp_path, **SHADOW) as (ha, (app, c, aport, bport)):
+            await ha.until(lambda: IMAGE in ha.retained and ATTRS in ha.retained)
+            assert json.loads(ha.retained[ATTRS])["floor_plan"] is None
+    run(go())
+    assert sum("floor plan not usable" in r.getMessage() for r in caplog.records) == 1
 
 
 def test_image_over_the_cap_not_published(tls_files, tmp_path, monkeypatch, caplog):

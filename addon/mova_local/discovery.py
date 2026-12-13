@@ -16,7 +16,7 @@ import re
 from datetime import datetime, timezone
 
 from . import entities as ent
-from . import hass_ws, mapimg
+from . import hass_ws, mapdata, mapimg
 from .provider import Context, RateLimited
 from . import mqtt_codec as m
 from . import say
@@ -113,6 +113,7 @@ class Discovery:
         self.cfg, self.broker, self.robot, self.store, self.extras, self.voices = cfg, broker, robot, store, extras, voices
         self.forward = forward  # saved map (upload /9) and newest live frame (ENTITIES §6)
         self._map = (None, None)  # (saved-map Frame, SavedMap or None built from it)
+        self._plan = None  # mapdata.compact_floor_plan of that frame, or None
         self._cleaning, self._quiet_since, self._seen = False, 0.0, None  # §6.4 map request timing
         self._packs = []  # voice catalogue as of the last configs(): the select's options
         self._resend = False  # republish the select state after an install (EXTRAS §5.2 step 6)
@@ -165,7 +166,13 @@ class Discovery:
             new = dataclasses.replace(new, updated_at=old.updated_at)  # same picture: the page keeps its image
         if new is not None and len(new.png) > IMAGE_MAX:
             log.warning("map image of %d bytes is over the %d byte cap; camera left unavailable", len(new.png), IMAGE_MAX)
-        self._map = (frame, new)
+        plan = None
+        if new is not None:
+            try:
+                plan = mapdata.compact_floor_plan(mapdata.from_frame(frame), new.rooms)
+            except Exception as e:  # robot data: the outline is optional, the camera works without it
+                log.warning("floor plan not usable: %s", type(e).__name__)
+        self._map, self._plan = (frame, new), plan
         return new
 
     def _room_ids(self):
@@ -409,7 +416,7 @@ class Discovery:
             name, attributes = mapimg.current_room_sensor(saved, live, dock)
             room = None if name is None else (attributes["room_id"], name)
             segments = mapimg.vacuum_attributes(saved, live, dock, task)
-            out[f"{base}/camera/map/attributes"] = _json(mapimg.camera_attributes(saved, live, dock, task))
+            out[f"{base}/camera/map/attributes"] = _json(mapimg.camera_attributes(saved, live, dock, task, self._plan))
             if len(saved.png) <= IMAGE_MAX:  # the session's sent-dedupe publishes it again only when the bytes change
                 out[f"{base}/camera/map/image"] = saved.png
                 out[f"{base}/avail/map"] = b"online"

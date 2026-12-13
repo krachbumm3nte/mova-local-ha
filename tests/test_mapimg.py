@@ -384,7 +384,7 @@ def test_camera_vacuum_and_sensor_attributes():
     f1 = live(robot=(LEFT + 2 * GRID + 10, TOP + 2 * GRID + 10, 0), tail=tail)
     a1 = mapimg.camera_attributes(m, f1, on_dock=False, task_open=True)
     assert set(a1) == {"rooms", "calibration_points", "vacuum_position", "charger_position",
-                       "completed_segments", "pending_segments", "updated_at", "map_id"}
+                       "completed_segments", "pending_segments", "updated_at", "map_id", "floor_plan"}
     assert a1["completed_segments"] == [A_ID] and a1["pending_segments"] == [B_ID] and a1["map_id"] == 3
     json.dumps(a1)  # publishable as is
     f2 = live(robot=(LEFT + 6 * GRID, TOP + GRID + 5, 90), tail=tail)

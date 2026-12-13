@@ -231,3 +231,22 @@ def test_reset_sends_every_moved_wall_and_door_back_to_its_stored_coords():
         mapedit.reset_walls(model())  # nothing moved
     assert e.value.status == 409
     assert mapedit.reset_walls(model(info, hidden=(1,)))[0]["wallInfoV3"] == []  # a hidden room's walls stay
+
+
+# ---- compact plan for the camera attribute (dashboard card) ------------------------------------------------------
+
+def test_compact_floor_plan_keeps_shown_rooms_in_whole_mm():
+    info = copy.deepcopy(WALLS_INFO)
+    info["storeys"][0]["rooms"][0]["walls"][0] = wall(0, 0, 3000, 0, beg_pt_x=10, beg_pt_y=5, end_pt_x=3010, end_pt_y=5)
+    model = mapdata.decode({"walls_info": info, "delsr": [3]})
+    plan = mapdata.compact_floor_plan(model, [1, "2", 3])
+    assert set(plan["rooms"]) == {"1", "2"}  # 3 is hidden
+    assert plan["rooms"]["1"][0] == [10, 5, 3010, 5]  # the moved coordinates, as drawn
+    assert plan["rooms"]["2"] == [[3000, 0, 6000, 0], [6000, 0, 6000, 2000], [6000, 2000, 3000, 2000], [3000, 2000, 3000, 0]]
+    assert plan["doors"] == [[3000, 800, 3000, 1600], [1000, 2000, 1800, 2000]]
+    assert set(mapdata.compact_floor_plan(model, [2])["rooms"]) == {"2"}  # a room not on the map is left out
+
+
+def test_compact_floor_plan_none_without_walls_info():
+    assert mapdata.compact_floor_plan(mapdata.decode({}), [1]) is None
+    assert mapdata.compact_floor_plan(mapdata.decode(None), [1]) is None

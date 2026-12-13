@@ -23,6 +23,11 @@ from_frame(frame: frames.Frame) -> Model
     decode(mapimg.tail_json(frame), room_ids) with "map_id" set to the header's map id. room_ids are the pixel room
     ids (mapimg's layout rules) for a full frame (type "I") with room pixels; otherwise room_ids is None.
 
+compact_floor_plan(model: Model, room_ids: iterable[int | str]) -> {"rooms": {str id: [[x0, y0, x1, y1]]},
+                                                                     "doors": [[x0, y0, x1, y1]]} | None
+    The model's floor plan in whole millimetres, current (moved) coordinates, for the camera's `floor_plan`
+    attribute: only rooms in room_ids and not hidden; None when the map has no readable floor plan.
+
 Model = {
     "map_id": int | None,                # header map id (from_frame only; decode leaves None)
     "saved_status": int | None,          # tail `ris` [T map.py:4373]; 2 = saved; None = unknown (key absent).
@@ -693,3 +698,15 @@ def inverse_map_list(saved, kind, map_id):
     if kind == "nrism":
         return {"nrism": {str(map_id): {"name": m["name"]}}}
     return {"smra": {str(map_id): {"ra": m["rotation"]}}}
+
+
+def compact_floor_plan(model, room_ids):
+    plan = model.get("floor_plan") if isinstance(model, dict) else None
+    if plan is None:
+        return None
+    keep = {str(i) for i in room_ids} - {str(i) for i in (model.get("hidden") or ())}
+
+    def seg(s):
+        return [round(s["x0"]), round(s["y0"]), round(s["x1"]), round(s["y1"])]
+    return {"rooms": {str(r["id"]): [seg(w) for w in r["walls"]] for r in plan["rooms"] if str(r["id"]) in keep},
+            "doors": [seg(d) for d in plan["doors"]]}
