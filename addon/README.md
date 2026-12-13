@@ -64,7 +64,9 @@ Leave the port options at their defaults.
 
 ## The add-on's pages
 
-Open Web UI on the add-on shows the setup page. It checks the certificate, ports, DNS names, the MQTT broker, the robot and real-time video, and says what to fix. From there, the map page shows the live map and the saved maps, and handles room names, no-go zones, cleaning order, undo, map backups and (with `map_destructive` on) the edits that replace a map. With `camera_pin_change` on, the setup page also changes the camera PIN.
+Open Web UI on the add-on shows the setup page. It checks the certificate, ports, DNS names, the MQTT broker, the robot and real-time video, and says what to fix. From there, the map page shows the live map and the saved maps, and handles room names, no-go zones, cleaning order, undo, map backups and (with `map_destructive` on) the edits that replace a map. Click a room or a piece of furniture on the map to rename, hide or remove it. Each button shows a spinner while it works, then a tick or a cross, and the section says what happened. After a map edit the page waits for the robot to upload the changed map and shows it. Furniture the robot found itself (types the app never shows, such as "Furniture type 27") is drawn faintly; removing it is experimental, needs a tick in the Furniture section, and takes a map backup first. With `camera_pin_change` on, the setup page also changes the camera PIN.
+
+A large mirror near the floor can make the robot map a room behind it that does not exist. Click that area on the map page and choose **Hide room**, draw a virtual wall along the mirror, and cover the lower part of the mirror (5 to 15 cm above the floor) with matte tape. The card's README (`dashboard/README.md`) has the steps.
 
 Version 0.3.0 added the other map edits (thresholds, curtains, low-lying areas, carpets, furniture, room type, floor material, the multi-floor setting), per-room settings, shortcuts, cruise schedules and extra Do Not Disturb periods; see `docs/EXTRAS.md` and `docs/PHASE2.md` §A. What was tested on a real robot, and what was not, is listed in the repository README.
 

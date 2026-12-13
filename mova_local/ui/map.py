@@ -15,6 +15,8 @@ their own actions only; 6.7 only on the "Read state" button.
 
 GET /api/map (peer "ha"), the selected saved map of upload /9, the map MapEdit edits and takes inverses from:
     {"map": bool, "reason": str | None, "destructive_enabled": bool, "maps": [{"map_id", "name", "selected"}],
+     "version": str | None,                              # changes when the robot uploads /9 again (the page
+                                                         # polls it after an edit, then reads the map again)
      "map_id", "name", "rotation",                       # name: saved name, else "Map <id>" (F5's confirm rule)
      "left", "top", "grid", "width", "height", "scale",  # image pixel = ((x - left) / grid * scale,
                                                          #                (top + height * grid - y) / grid * scale)
@@ -33,7 +35,7 @@ GET /api/map (peer "ha"), the selected saved map of upload /9, the map MapEdit e
                                          # funiture_info, so the page hides its furniture section
      "floor_plan": {"rooms": [{"id", "walls": [Segment]}], "doors": [Segment]} | None}  # mapdata's model key
                                          # (walls_info); None hides the walls-and-doors section
-    With "map" false only "reason", "destructive_enabled" and "maps" are filled.
+    With "map" false only "reason", "destructive_enabled", "version" and "maps" are filled.
 GET /api/map/image (peer "ha"): the PNG of the same mapimg.build, so the numbers above match its pixels.
 
 Wiring (slice W, __main__.py), one line in the provider list (edit = the mapedit.MapEdit instance):
@@ -136,9 +138,13 @@ class MapPage:
             return None, None, None, None
         return self._cache[1]
 
+    def _version(self):
+        return None if self._cache is None else "%d-%d" % self._cache[0]
+
     async def _map(self, ctx, req, body):
         saved, entry, built, model = self._selected()
         out = {"map": False, "reason": None, "destructive_enabled": bool(self._destructive()),
+               "version": self._version() if saved is not None else None,
                "maps": [{"map_id": m["map_id"], "name": m["name"] or f"Map {m['map_id']}", "selected": m["selected"]}
                         for m in (saved or {}).get("maps", ()) if m["map_id"] is not None]}
         if built is None:

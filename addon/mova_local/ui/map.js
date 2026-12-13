@@ -117,10 +117,12 @@ function furnRotate(f) {
 }
 
 // read: the funiture_info rows the ids index (the model's raw rows when S.furn was built); the add-on refuses a move
-// or remove when /9 changed since.
+// or remove when /9 changed since. A type the app does not show is only ever removed, and only when the page let it
+// (op "remove" is set on such an item only with "Allow removing robot-detected items" ticked): allow_unknown then.
 function furnitureBody(mapId, items, read) {
   const body = {map_id: mapId};
-  items = items.filter(f => !f.fixed);  // types the app does not show are never edited
+  const unknown = items.some(f => f.fixed && f.op === "remove" && f.id !== null);
+  items = items.filter(f => !f.fixed || f.op === "remove");
   const add = items.filter(f => f.op === "add").map(f => ({type: f.type, x: f.x, y: f.y}));
   // no w, h: the add-on swaps them itself on a quarter turn (slice F), so sending them swapped would swap twice
   const move = items.filter(f => f.op === "move" && f.id !== null)
@@ -130,6 +132,7 @@ function furnitureBody(mapId, items, read) {
   if (move.length) body.move = move;
   if (remove.length) body.remove = remove;
   if (move.length || remove.length) body.read = read;
+  if (unknown) body.allow_unknown = true;
   return Object.keys(body).length > 1 ? body : null;
 }
 
@@ -190,6 +193,7 @@ async function get(path) {
 }
 
 async function post(path, body) {
+  S.lastPost = path;
   try {
     const r = await request("POST", path, body);
     return {status: r.status, data: await readJson(r)};
@@ -216,11 +220,32 @@ const CUSTOM_CLEAN = 25;  // the app's own shortcut: never renamed, edited or de
 const S = {map: null, edits: null, editsWhy: "", vault: null, vaultWhy: "", rooms: null, roomsWhy: "",
            lists: null, changed: new Set(), carpetAdd: [], carpetRemove: new Set(), furn: null, furnRead: null, cruisePoints: [],
            shortcuts: null, shortcutsWhy: "", scTasks: {}, cruise: null, cruiseWhy: "", dnd: null, dndWhy: "",
-           mf: null, drag: null, splitLine: null, busy: false};
+           mf: null, drag: null, splitLine: null, busy: false,
+           outcome: null, actBtn: null, actSec: null, lastPost: null, verBefore: null, waitN: 0, pick: null,
+           allowUnknown: false};
+const BUSY_AFTER = 150;  // ms before a running action shows its spinner (local-only actions never flicker)
+const FLASH_MS = 2500;  // how long a pressed button shows the result
+const WAIT_STEP = 3000, WAIT_MS = 90000;  // polling for the robot's new map after an edit
 
 function $(id) { return document.getElementById(id); }
 
-function say(text) { $("status").textContent = text || ""; }
+// The top line, and the status line of the section whose button started the running action.
+function say(text) {
+  $("status").textContent = text || "";
+  if (S.actSec) secStatus(S.actSec).textContent = text || "";
+}
+
+function secStatus(sec) {
+  let p = sec.querySelector(":scope > .sec-status");
+  if (!p) {
+    p = el("p", "sec-status");
+    p.setAttribute("role", "status");
+    const h = sec.querySelector(":scope > h2");
+    if (h) h.after(p);
+    else sec.prepend(p);
+  }
+  return p;
+}
 
 function why(res) {
   if (res.data && typeof res.data.error === "string") return res.data.error;  // the server's text, as it is
@@ -231,6 +256,7 @@ function ok(res) { return res.status === 200 && !(res.data && res.data.ok === fa
 
 // tasks: the action was on shortcuts, cruise or do-not-disturb, so those lists are read again (not the map)
 async function after(res, done, tasks) {
+  S.outcome = ok(res);
   if (ok(res)) say(done);
   else say("Not done (" + (res.status || "no answer") + "): " + why(res));
   if (tasks) {
@@ -238,7 +264,42 @@ async function after(res, done, tasks) {
     renderTasks();
   } else {
     await refresh(false);
+    if (S.outcome && typeof S.lastPost === "string" && S.lastPost.split("/")[1] === "mapedit") watchMap();
   }
+}
+
+// After a map edit: read api/map every few seconds until the robot has uploaded the map again (its version
+// changes), then show the new map. Only reads; a newer edit takes over the wait.
+async function watchMap() {
+  const since = S.verBefore, n = ++S.waitN;
+  if (S.map && S.map.version !== since) {
+    showWait("Map updated: the robot sent the changed map.", "done", n);
+    return;
+  }
+  showWait("Waiting for the robot to send the changed map (usually under a minute)...", "on", n);
+  const end = Date.now() + WAIT_MS;
+  while (Date.now() < end) {
+    await new Promise(r => setTimeout(r, WAIT_STEP));
+    if (n !== S.waitN) return;
+    if (S.busy) continue;
+    const res = await get("api/map");
+    if (n !== S.waitN) return;
+    const v = res.status === 200 && res.data ? res.data.version : since;
+    if (v !== since) {
+      await refresh(false);
+      showWait("Map updated: the robot sent the changed map.", "done", n);
+      return;
+    }
+  }
+  showWait("The robot has not sent the changed map yet. Press Reload in a minute.", "late", n);
+}
+
+function showWait(text, state, n) {
+  const w = $("map-wait");
+  w.textContent = text;
+  w.dataset.state = state;
+  w.hidden = false;
+  if (state === "done") setTimeout(() => { if (S.waitN === n) w.hidden = true; }, 8000);
 }
 
 function el(tag, cls, text) {
@@ -425,6 +486,7 @@ function render() {
   renderFurniture();
   renderWalls();
   renderRooms();
+  renderPick();
   renderMaps();
   renderEdits();
   renderVault();
@@ -478,6 +540,16 @@ function shape(svg, g, kind, item, n, cls, title_, text) {
   if (tag) label(svg, g, (item[0] + item[2]) / 2, (item[1] + item[3]) / 2, tag);
 }
 
+// Rough box of a centred label in image pixels: [x0, y0, x1, y1].
+function textBox(p, text, fs) {
+  const w = String(text).length * fs * .55;
+  return [p.x - w / 2, p.y - fs * .9, p.x + w / 2, p.y + fs * .3];
+}
+
+function overlaps(a, b) {
+  return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+}
+
 function renderOverlay() {
   const svg = $("overlay"), m = S.map;
   svg.replaceChildren();
@@ -489,10 +561,8 @@ function renderOverlay() {
   svg.setAttribute("viewBox", "0 0 " + w + " " + h);
   const fs = Math.max(w, h) / 40;  // about 19 px when the map is 48rem wide
   svg.setAttribute("font-size", fs);
-  for (const r of m.rooms) {
-    if (r.x === null) continue;
-    label(svg, m, r.x, r.y, r.hidden ? r.name + " (hidden)" : r.name, "room-label" + (r.hidden ? " hidden-room" : ""));
-  }
+  const names = m.rooms.filter(r => r.x !== null).map(r => [r, r.hidden ? r.name + " (hidden)" : r.name]);
+  const taken = names.map(([r, text]) => textBox(toPx(m, r.x, r.y), text, fs));
   for (const kind of Object.keys(KINDS)) {
     ((S.lists && S.lists[kind]) || []).forEach((item, i) => {
       if (item.box) shape(svg, m, kind, item.box, i + 1, KINDS[kind][2] + (S.changed.has(kind) ? " changed" : ""));
@@ -507,9 +577,16 @@ function renderOverlay() {
     shape(svg, m, c.shape === "ellipse" ? "ellipse" : "rect", c.box, 0, "carpet changed", "New carpet " + (i + 1),
       "K+" + (i + 1));
   });
+  const robotItems = $("show-robot").checked;
   (S.furn || []).forEach((f, i) => {
-    shape(svg, m, "rect", furnBox(f), 0, "furniture" + (f.op === "remove" ? " removed" : f.op ? " changed" : ""),
-      f.name + (f.op ? " (" + f.op + ", not sent)" : ""), f.name);
+    const b = furnBox(f);
+    shape(svg, m, "rect", b, 0, "furniture" + (f.fixed ? " robot-item" : "") +
+      (f.op === "remove" ? " removed" : f.op ? " changed" : ""), f.name + (f.op ? " (" + f.op + ", not sent)" : ""), null);
+    if (f.fixed && !robotItems) return;  // robot-detected: outline only, unless asked for
+    const at = toPx(m, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2), box = textBox(at, f.name, fs);
+    if (taken.some(t => overlaps(t, box))) return;  // a room name stays readable
+    taken.push(box);
+    label(svg, m, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, f.name, f.fixed ? "robot-item-label" : null);
   });
   if (m.floor_plan) {
     for (const r of m.floor_plan.rooms) {
@@ -544,7 +621,12 @@ function renderOverlay() {
     svg.append(c);
     label(svg, m, pose.x, pose.y, text).setAttribute("dy", -fs * .8);
   }
-  if (S.drag && S.drag.furn === undefined) {
+  const picked = pickedBox();
+  if (picked) shape(svg, m, "rect", picked, 0, "picked", "Picked", null);
+  for (const [r, text] of names) {
+    label(svg, m, r.x, r.y, text, "room-label" + (r.hidden ? " hidden-room" : ""));
+  }
+  if (S.drag && S.drag.furn === undefined && !S.drag.pick) {
     const a = S.drag.a, b = S.drag.b, mode = $("draw-mode").value;
     let node;
     if (mode === "split" || (KINDS[mode] && KINDS[mode][3] === "line")) {
@@ -643,24 +725,161 @@ function renderFurniture() {
   const list = $("furn-list");
   list.replaceChildren();
   if (!on) return;
+  $("furn-unknown").checked = S.allowUnknown;
+  const unsent = S.furn.filter(f => f.op).length;
+  $("furn-send").textContent = unsent ? "Send " + unsent + " furniture change" + (unsent > 1 ? "s" : "") :
+    "Send furniture changes";
   S.furn.forEach((f, i) => {
-    const li = el("li", null, f.name + " at " + Math.round(f.x) + ", " + Math.round(f.y) + " mm, " + f.angle +
-      " degrees" + (f.op ? " (" + f.op + ", not sent)" : "") + " ");
+    const li = el("li", f.op ? "unsent" : null, f.name + " at " + Math.round(f.x) + ", " + Math.round(f.y) + " mm, " +
+      f.angle + " degrees ");
+    if (f.op) li.append(el("span", "badge", f.op === "remove" ? "removal not sent" : f.op + " not sent"), " ");
     if (f.fixed) {
-      li.append(el("span", "note", "(shown only: the app cannot edit this type)"));
+      li.append(el("span", "note", S.allowUnknown ? "(robot-detected) " :
+        "(robot-detected: tick \"Allow removing robot-detected items\" to remove it)"));
     } else if (f.op !== "remove") {
       for (const [text, dx, dy] of [["Left", -100, 0], ["Right", 100, 0], ["Up", 0, 100], ["Down", 0, -100]]) {
         li.append(button(text, "furn-nudge", {n: i, dx, dy}, "Move " + f.name + " " + text.toLowerCase() + " 10 cm"));
       }
       if (f.id !== null) li.append(button("Rotate 90", "furn-rotate", {n: i}, "Rotate " + f.name + " 90 degrees"));
     }
-    if (!f.fixed) {
+    if (!f.fixed || S.allowUnknown || f.op === "remove") {
       li.append(button(f.op === "remove" ? "Keep" : "Remove", "furn-remove", {n: i},
         (f.op === "remove" ? "Keep " : "Remove ") + f.name));
     }
     list.append(li);
   });
   if (!S.furn.length) list.append(el("li", null, "No furniture on this map."));
+}
+
+// ---------------------------------------------------------------- picking a room or an item on the map
+
+// The smallest box under q (mm) among the furniture, the rooms and the floor-plan outlines no room has.
+function pickAt(q) {
+  const inside = b => q.x >= b[0] && q.x <= b[2] && q.y >= b[1] && q.y <= b[3];
+  const area = b => (b[2] - b[0]) * (b[3] - b[1]);
+  const hits = [];
+  (S.furn || []).forEach((f, n) => { if (inside(furnBox(f))) hits.push([area(furnBox(f)), {kind: "furn", n}]); });
+  for (const r of rooms()) {
+    if (r.x0 !== null && inside([r.x0, r.y0, r.x1, r.y1])) hits.push([area([r.x0, r.y0, r.x1, r.y1]), {kind: "room", id: r.id}]);
+  }
+  const known = new Set(rooms().map(r => r.id));
+  for (const o of outlines()) {
+    if (!known.has(o.id) && inside(o.box)) hits.push([area(o.box), {kind: "outline", id: o.id}]);
+  }
+  hits.sort((a, b) => a[0] - b[0]);
+  S.pick = hits.length ? hits[0][1] : null;
+  renderOverlay();
+  renderPick();
+  if (!S.pick) $("status").textContent = "Nothing to pick there.";
+}
+
+// Floor-plan rooms with the box around their walls (mm).
+function outlines() {
+  const fp = S.map && S.map.map ? S.map.floor_plan : null;
+  return (fp ? fp.rooms : []).filter(r => r.walls.length).map(r => {
+    const xs = r.walls.flatMap(w => [w.x0, w.x1]), ys = r.walls.flatMap(w => [w.y0, w.y1]);
+    return {id: r.id, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]};
+  });
+}
+
+function pickedBox() {
+  const p = S.pick;
+  if (!p || !S.map || !S.map.map) return null;
+  if (p.kind === "furn") return S.furn && S.furn[p.n] ? furnBox(S.furn[p.n]) : null;
+  if (p.kind === "room") {
+    const r = room(p.id);
+    return r && r.x0 !== null ? [r.x0, r.y0, r.x1, r.y1] : null;
+  }
+  const o = outlines().find(x => x.id === p.id);
+  return o ? o.box : null;
+}
+
+function sizeText(b) {
+  return "about " + ((b[2] - b[0]) / 1000).toFixed(1) + " x " + ((b[3] - b[1]) / 1000).toFixed(1) + " m";
+}
+
+function renderPick() {
+  const box = $("pick"), p = S.pick, b = pickedBox();
+  box.replaceChildren();
+  if (!p || !b) {
+    S.pick = null;
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const row = el("div", "row"), close = button("Close", "pick-close", {}, "Close the picked item");
+  if (p.kind === "outline") {
+    box.append(el("h3", null, "Outline of room " + p.id + " (" + sizeText(b) + ")"),
+      el("p", "note", "This outline is in the robot's floor plan, but the room list has no room " + p.id +
+        ", so there is nothing to hide. If the robot tries to drive there, draw a no-go zone over it (Zones)."));
+    row.append(close);
+  } else if (p.kind === "room") {
+    const r = room(p.id), input = el("input");
+    input.id = "pk-name";
+    input.type = "text";
+    input.maxLength = 40;
+    input.value = r.name;
+    input.setAttribute("aria-label", "New name for " + r.name);
+    box.append(el("h3", null, r.name + " (room " + r.id + ", " + sizeText(b) + ")" + (r.hidden ? ": hidden" : "")));
+    row.append(input, button("Rename", "rename-room", {room: r.id, input: "pk-name"}, "Rename " + r.name),
+      button(r.hidden ? "Show room" : "Hide room", "room-hidden", {room: r.id, hidden: !r.hidden},
+        (r.hidden ? "Show " : "Hide ") + r.name));
+    if (S.map.destructive_enabled === true) {
+      row.append(button("Merge with a neighbour...", "pick-merge", {room: r.id}, "Merge " + r.name));
+    }
+    row.append(close);
+    box.append(row, el("p", "note", r.hidden ? "Hidden: the robot keeps the area but offers no room there." :
+      "Hide: the robot keeps the area but no longer offers it as a room (for example a room seen in a mirror). " +
+      "It can be shown again or undone." + (S.map.destructive_enabled === true ? "" :
+        " Merging needs the map_destructive option.")));
+    return;
+  } else {
+    const f = S.furn[p.n];
+    box.append(el("h3", null, (f.fixed ? "Robot-detected item (type " + f.type + ")" : f.name) + ", " + sizeText(b) +
+      (f.op ? ": " + (f.op === "remove" ? "removal" : f.op) + " not sent" : "")));
+    if (f.fixed) {
+      const c = checkbox("pk-unknown", "Allow removing robot-detected items (experimental)", S.allowUnknown);
+      c.addEventListener("change", () => {
+        $("furn-unknown").checked = c.checked;
+        onUnknown();
+      });
+      const l = el("label", null, "Allow removing robot-detected items (experimental)");
+      l.htmlFor = "pk-unknown";
+      row.append(c, l);
+    }
+    if (!f.fixed || S.allowUnknown || f.op === "remove") {
+      row.append(button(f.op === "remove" ? "Keep" : "Remove", "furn-remove", {n: p.n},
+        (f.op === "remove" ? "Keep " : "Remove ") + f.name));
+    }
+    if (S.furn.some(x => x.op)) row.append(button("Send furniture changes", "furn-send-row", {}, "Send furniture changes"));
+    row.append(close);
+    box.append(row);
+    if (f.fixed) {
+      box.append(el("p", "note", "Experimental. The app never shows these items, so what the robot does with a " +
+        "removal is untested: it may add the item again on its next cleaning. A backup of the map is taken before " +
+        "sending, and the edit can be undone under Edits."));
+    }
+  }
+  if (p.kind === "outline") box.append(row);
+}
+
+async function doPickClose() {
+  S.pick = null;
+  renderOverlay();
+  renderPick();
+}
+
+async function doPickMerge(b) {
+  $("x-merge-a").value = b.dataset.room;
+  renderHints();
+  $("x-merge-rooms").scrollIntoView({block: "center"});
+  say("Tick the rooms to merge it with under Destructive edits, then type the expected name.");
+}
+
+function onUnknown() {
+  S.allowUnknown = $("furn-unknown").checked;
+  renderFurniture();
+  renderPick();
 }
 
 function hiddenRooms() {
@@ -960,9 +1179,9 @@ function furnAt(p) {
 
 function onDown(e) {
   const mode = $("draw-mode").value;
-  if (!mode || !S.map || !S.map.map) return;
+  if (!S.map || !S.map.map) return;
   const p = svgPoint(e);
-  S.drag = {a: p, b: p};
+  S.drag = {a: p, b: p, pick: !mode};
   if (mode === "furniture") {
     const i = furnAt(p);
     if (i >= 0) S.drag.furn = i;
@@ -974,14 +1193,18 @@ function onDown(e) {
 function onMove(e) {
   if (!S.drag) return;
   S.drag.b = svgPoint(e);
-  renderOverlay();
+  if (!S.drag.pick) renderOverlay();
 }
 
 function onUp(e) {
   if (!S.drag) return;
-  const {a, b, furn} = S.drag, mode = $("draw-mode").value;
+  const {a, b, furn, pick} = S.drag, mode = $("draw-mode").value;
   S.drag = null;
   const click = Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < 3;
+  if (pick) {
+    if (click) pickAt(toMm(S.map, b));
+    return;
+  }
   if (mode === "furniture") {
     if (furn !== undefined && !click) {
       const p = toMm(S.map, a), q = toMm(S.map, b);
@@ -1114,7 +1337,7 @@ function groupBodyOrSay(group) {
 
 async function sentGroup(res, group) {
   if (res.status === 200) for (const kind of kindsOf(group)) S.changed.delete(kind);  // the other groups stay
-  await after(res, "Sent. The map shows it once the robot uploads it again (Reload).");
+  await after(res, "Sent.");
 }
 
 async function doSendZones() {
@@ -1164,7 +1387,7 @@ async function doSendCarpets() {
     S.carpetAdd = [];
     S.carpetRemove.clear();
   }
-  await after(res, "Carpets sent. The map shows them once the robot uploads it again (Reload).");
+  await after(res, "Carpets sent.");
 }
 
 async function doCarpetCleanset(b) {
@@ -1188,7 +1411,7 @@ async function doWallStep(step) {
 
 async function doResetWalls() {
   await after(await post("api/mapedit/floor_plan/reset", {map_id: S.map.map_id}),
-    "Walls reset sent. The map shows it once the robot uploads it again (Reload).");
+    "Walls reset sent.");
 }
 
 async function doSendWall() {
@@ -1198,7 +1421,7 @@ async function doSendWall() {
     return;
   }
   await after(await post("api/mapedit/floor_plan/wall", wallMoveBody(S.map.map_id, w, to)),
-    "Wall move sent. The map shows it once the robot uploads it again (Reload).");
+    "Wall move sent.");
 }
 
 async function doFurnNudge(b) {
@@ -1214,8 +1437,16 @@ async function doFurnRotate(b) {
 }
 
 async function doFurnRemove(b) {
-  const i = Number(b.dataset.n), f = S.furn[i];
-  if (f.op === "add") S.furn.splice(i, 1);  // never sent: just dropped
+  const i = Number(b.dataset.n), f = S.furn ? S.furn[i] : null;
+  if (!f) return;
+  if (f.fixed && !S.allowUnknown && f.op !== "remove") {
+    say("Tick \"Allow removing robot-detected items\" first.");
+    return;
+  }
+  if (f.op === "add") {
+    S.furn.splice(i, 1);  // never sent: just dropped
+    if (S.pick && S.pick.kind === "furn") S.pick = null;
+  }
   else if (f.op === "remove") f.op = f.moved ? "move" : null;
   else {
     f.moved = f.op === "move";
@@ -1223,6 +1454,9 @@ async function doFurnRemove(b) {
   }
   renderOverlay();
   renderFurniture();
+  renderPick();
+  say(f.op === "remove" ? f.name + " marked for removal. Send the furniture changes to apply it." :
+    f.name + " kept.");
 }
 
 async function doFurnDiscard() {
@@ -1237,9 +1471,23 @@ async function doSendFurniture() {
     say("No furniture changes to send.");
     return;
   }
+  let note = "";
+  if (body.allow_unknown) {
+    say("Taking a backup of the map first...");
+    const saved = await post("api/mapvault/backup", {map_id: S.map.map_id});
+    if (!ok(saved)) {
+      S.outcome = false;
+      say("Not sent: the backup failed (" + why(saved) + ").");
+      return;
+    }
+    note = "Backup taken. ";
+  }
   const res = await post("api/mapedit/furniture", body);
-  if (res.status === 200) S.furn = null;
-  await after(res, "Furniture sent. The map shows it once the robot uploads it again (Reload).");
+  if (res.status === 200) {
+    S.furn = null;
+    if (S.pick && S.pick.kind === "furn") S.pick = null;
+  }
+  await after(res, note + "Furniture sent.");
 }
 
 // ---- floors of several rooms
@@ -1263,8 +1511,9 @@ async function doFloorsAll() {
 
 async function doRenameRoom(b) {
   const id = Number(b.dataset.room);
-  const res = await post("api/mapedit/room/rename", {map_id: S.map.map_id, room: id, name: $("rn-" + id).value});
-  await after(res, "Room renamed. The map shows it once the robot uploads it again (Reload).");
+  const input = document.getElementById(b.dataset.input || "rn-" + id);
+  const res = await post("api/mapedit/room/rename", {map_id: S.map.map_id, room: id, name: input ? input.value : ""});
+  await after(res, "Room renamed.");
 }
 
 async function doRoomType(b) {
@@ -1329,7 +1578,7 @@ async function doRotateMap() {
 
 async function doUndo() {
   const res = await post("api/mapedit/undo", {});
-  await after(res, "Undone. The map shows it once the robot uploads it again (Reload).");
+  await after(res, "Undone.");
 }
 
 async function doBackup() {
@@ -1496,7 +1745,7 @@ async function doSelectMap() {
     say("No saved map to select.");
     return;
   }
-  await after(await post("api/mapedit/select", {map_id: id}), "Map selected. Reload shows it.");
+  await after(await post("api/mapedit/select", {map_id: id}), "Map selected.");
 }
 
 async function doMultiFloorRead() {
@@ -1609,33 +1858,82 @@ const ROW_ACTIONS = {
   "sc-tasks": doShortcutTasks, "sc-run": doShortcutRun, "sc-rename": doShortcutRename, "sc-pin": doShortcutPin, "sc-edit": doShortcutEdit,
   "cruise-enable": doCruiseEnable, "cruise-delete": doCruiseDelete, "cruise-point-remove": doCruisePointRemove,
   "dnd-enable": doDndEnable, "dnd-delete": doDndDelete,
+  "furn-send-row": doSendFurniture, "pick-close": doPickClose, "pick-merge": doPickMerge,
 };
 const INPUTS = {
   "draw-mode": onMode, "x-merge-a": renderHints, "x-split-room": renderHints, "x-temp-action": renderHints,
   "sc-delete-id": renderShortcutHint, "wall-pick": onWallPick, "wall-pos": renderOverlay,
+  "show-robot": renderOverlay, "furn-unknown": onUnknown,
 };
 const POINTER = {
   "pointerdown": onDown, "pointermove": onMove, "pointerup": onUp, "pointercancel": onCancel,
 };
 
-// One action at a time: a second click while one runs is ignored.
-async function run(fn, arg) {
-  if (S.busy) return;
+// One action at a time: a second click while one runs is refused, with a note. The pressed button shows a spinner
+// while the action runs (after BUSY_AFTER, so local-only actions do not flicker), then a tick or a cross; the
+// section's status line holds the result text.
+async function run(fn, arg, btn) {
+  if (S.busy) {
+    $("status").textContent = "Still working on the previous action; press again when it is done.";
+    return;
+  }
   S.busy = true;
+  S.outcome = null;
+  S.actBtn = btn || null;
+  S.actSec = btn ? btn.closest("section") : null;
+  S.verBefore = S.map ? S.map.version : null;
   document.body.setAttribute("aria-busy", "true");
+  const slow = btn ? setTimeout(() => busyOn(btn), BUSY_AFTER) : null;
   try {
     await fn(arg);
   } finally {
+    clearTimeout(slow);
     S.busy = false;
     document.body.removeAttribute("aria-busy");
+    if (btn) settle(btn, S.outcome);
+    S.actBtn = null;
+    S.actSec = null;
   }
 }
 
+function busyOn(btn) {
+  btn.dataset.was = btn.disabled ? "1" : "0";
+  btn.disabled = true;
+  btn.classList.add("busy");
+  btn.setAttribute("aria-busy", "true");
+  if (S.actSec) secStatus(S.actSec).textContent = "Working...";
+}
+
+function settle(btn, outcome) {
+  btn.classList.remove("busy");
+  btn.removeAttribute("aria-busy");
+  if (btn.dataset.was !== undefined) {
+    btn.disabled = btn.dataset.was === "1";
+    delete btn.dataset.was;
+  }
+  const b = btn.isConnected ? btn : twin(btn);
+  if (!b || outcome === null) return;
+  const cls = outcome ? "ok" : "bad";
+  b.classList.remove("ok", "bad");
+  b.classList.add(cls);
+  setTimeout(() => b.classList.remove(cls), FLASH_MS);
+}
+
+// The button a re-render put in place of a list button (same action and data), or null.
+function twin(btn) {
+  if (!btn.dataset.act) return null;
+  const want = JSON.stringify({...btn.dataset});
+  for (const b of document.querySelectorAll("button[data-act]")) {
+    if (JSON.stringify({...b.dataset}) === want) return b;
+  }
+  return null;
+}
+
 function wire() {
-  for (const [id, fn] of Object.entries(CLICKS)) $(id).addEventListener("click", () => run(fn));
+  for (const [id, fn] of Object.entries(CLICKS)) $(id).addEventListener("click", e => run(fn, undefined, e.currentTarget));
   document.addEventListener("click", e => {
     const b = e.target.closest("button[data-act]");
-    if (b && ROW_ACTIONS[b.dataset.act]) run(ROW_ACTIONS[b.dataset.act], b);
+    if (b && ROW_ACTIONS[b.dataset.act]) run(ROW_ACTIONS[b.dataset.act], b, b);
   });
   for (const [id, fn] of Object.entries(INPUTS)) $(id).addEventListener("change", fn);
   for (const [ev, fn] of Object.entries(POINTER)) $("overlay").addEventListener(ev, fn);

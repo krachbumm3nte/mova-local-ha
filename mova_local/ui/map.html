@@ -18,9 +18,17 @@
 <section aria-labelledby="h-view">
   <h2 id="h-view">Saved map</h2>
   <p id="map-note" class="note"></p>
+  <p id="map-wait" class="wait" role="status" aria-live="polite" hidden></p>
+  <p class="note">Click a room or a piece of furniture on the map (with "Shape to draw" set to Nothing) to rename,
+    hide or remove it.</p>
   <div id="stage">
     <img id="map-img" alt="Image of the selected saved map" hidden>
     <svg id="overlay" role="img" aria-label="Rooms, zones, robot and dock drawn over the map"></svg>
+  </div>
+  <div id="pick" class="pick" aria-live="polite" hidden></div>
+  <div class="row">
+    <input id="show-robot" type="checkbox">
+    <label for="show-robot">Show the names of robot-detected items (furniture types the app hides)</label>
   </div>
   <ul class="legend" aria-label="Legend">
     <li><span class="swatch no-go" aria-hidden="true"></span>No-go zone: solid outline, label NG</li>
@@ -33,6 +41,8 @@
     <li><span class="swatch low" aria-hidden="true"></span>Low-lying area: double outline, label L</li>
     <li><span class="swatch carpet" aria-hidden="true"></span>Carpet: hatched outline, label K</li>
     <li><span class="swatch furniture" aria-hidden="true"></span>Furniture: grey box with its name</li>
+    <li><span class="swatch robot-item" aria-hidden="true"></span>Robot-detected item: faint dashed box</li>
+    <li><span class="swatch picked" aria-hidden="true"></span>Picked room or item: dashed blue box</li>
     <li><span class="swatch fp-wall" aria-hidden="true"></span>Room outline (walls and doors): thin line, doors
       thick; the picked wall is wider, its new position dashed</li>
     <li>Cruise points: small squares labelled P1, P2...</li>
@@ -128,6 +138,13 @@
     <label for="furn-type">Type to place</label>
     <select id="furn-type"></select>
   </div>
+  <div class="row">
+    <input id="furn-unknown" type="checkbox">
+    <label for="furn-unknown">Allow removing robot-detected items (experimental)</label>
+  </div>
+  <p class="note">Robot-detected items are furniture types the app never shows (such as "Furniture type 27"). Their
+    removal is untested: the robot may add them again on its next cleaning. A backup of the map is taken before
+    such a removal is sent, and it can be undone under Edits.</p>
   <ul id="furn-list" aria-label="Furniture on the map"></ul>
   <div class="row">
     <button type="button" id="furn-send">Send furniture changes</button>

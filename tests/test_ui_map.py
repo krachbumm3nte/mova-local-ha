@@ -416,7 +416,7 @@ def test_carpet_and_furniture_bodies_in_node(tmp_path):
       items[0] = furnMove(items[0], 100, -50);
       items[2] = furnRotate(items[2]);
       items.push({id: null, type: 12, x: 9, y: 9, op: "add"});
-      items[1].op = "remove";  // a type the app cannot edit: never sent, even if marked
+      items[1].op = "remove";  // a type the app hides: only ever removed, and then with allow_unknown
       return [items.slice(0, 3).map(f => [f.id, f.fixed]), kept, furnitureBody(3, items, [[0], [1]]), items[0].box, items[2].w, items[2].h,
               carpetBody(3, [], []), carpetBody(3, [{shape: "ellipse", coords: [1, 2, 3, 4], type: 6,
               tassels: [1, 0, 0, 0], tassel_length: 2, box: [0, 0, 1, 1]}], [5]),
@@ -432,7 +432,8 @@ def test_carpet_and_furniture_bodies_in_node(tmp_path):
     assert kept is None  # nothing changed: nothing to send
     assert body == {"map_id": 3, "add": [{"type": 12, "x": 9, "y": 9}],
                     "move": [{"id": 0, "x": 100, "y": -50, "angle": 0}, {"id": 3, "x": 0, "y": 0, "angle": 0}],
-                    "read": [[0], [1]]}  # ids index the rows read: the add-on refuses them if /9 changed since
+                    "remove": [2], "read": [[0], [1]], "allow_unknown": True}
+    # ids index the rows read: the add-on refuses them if /9 changed since
     # rotate: angle -90, no w/h (the add-on swaps them)
     assert rm == {"map_id": 3, "remove": [9], "read": [[9]]}
     assert add == {"map_id": 3, "add": [{"type": 22, "x": 1, "y": 2}]}  # an add indexes nothing
@@ -517,6 +518,16 @@ def test_api_map_geometry_of_the_selected_saved_map(tmp_path):
     assert body["live_frame_id"] == 5
     assert body["room_types"]["4"] == "Kitchen" and "0" not in body["room_types"]
     json.dumps(body)  # plain JSON
+
+
+def test_api_map_version_changes_with_a_new_upload(tmp_path):
+    f = saved_file(tmp_path)
+    p = page.MapPage(lambda: f, lambda: None)
+    first = get_map(p)[1]["version"]
+    assert isinstance(first, str) and get_map(p)[1]["version"] == first  # same file: same version
+    f.write_text(f.read_text() + " ")  # the robot uploads /9 again
+    assert get_map(p)[1]["version"] not in (None, first)
+    assert get_map(page.MapPage(lambda: None, lambda: None))[1]["version"] is None
 
 
 def test_api_map_on_the_dock_shows_the_robot_on_the_charger(tmp_path):
