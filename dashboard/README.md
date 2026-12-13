@@ -1,0 +1,99 @@
+# mova-card
+
+A Home Assistant dashboard card for this add-on. It shows the robot's status and battery, the station's tanks, detergent, dust bag and antiscalant, consumable wear, rooms, shortcuts and cleaning history, and it has the cleaning controls.
+
+It is one JavaScript file with no dependencies. It uses your Home Assistant theme colours, so it works in light and dark mode. The Rooms tab draws a simple floor plan from the robot's own room outlines, and shows where the robot is during a run.
+
+## Requirements
+
+- The add-on with `discovery_set: all` (the default). The card reads the entities listed in [docs/ENTITIES.md](../docs/ENTITIES.md).
+- For the room outlines on the Rooms tab: add-on 0.3.17 or later, which publishes them in the map camera's `floor_plan` attribute. With an older add-on the plan shows each room as a box.
+- A desktop or tablet browser. The layout stacks into one column on narrow screens, but there is no phone version yet.
+
+## Install
+
+1. Copy `mova-card.js` to `/config/www/mova-card.js` on your Home Assistant. Use the File editor, Studio Code Server or Samba add-on. Create the `www` folder if it doesn't exist.
+2. Restart Home Assistant if you created the `www` folder just now; it is only picked up at start.
+3. Go to **Settings → Dashboards**, open the **⋮** menu and choose **Resources**. If you don't see Resources, turn on **Advanced mode** in your user profile first.
+4. Choose **Add resource**, enter the URL `/local/mova-card.js?v=0.2.0` and choose **JavaScript module**.
+5. Create a dashboard, or open an existing one. Add a view and set its type to **Panel (single card)**, so the card gets the whole width.
+6. Add a card, choose **Manual** and paste:
+
+   ```yaml
+   type: custom:mova-card
+   entity_prefix: mova_v50_ultra
+   ```
+
+`entity_prefix` is the part after `vacuum.` in your robot's vacuum entity. Leave it out and the card finds it on its own. The card also has a settings form in the dashboard editor.
+
+### Updating
+
+Copy the new `mova-card.js` over the old one. Then change the `?v=` number in the resource URL (for example to `?v=0.2.1`), so browsers load the new file instead of their cached copy.
+
+## Options
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `entity_prefix` | found on its own | The robot's entity prefix, for example `mova_v50_ultra` |
+| `default_tab` | `care` | The tab shown first: `care`, `rooms`, `shortcuts` or `history` |
+| `history_days` | `7` | How many days the History tab shows |
+| `show_cleangenius` | `true` | `false` hides the CleanGenius control |
+| `map_rotation` | `0` | Turns the floor plan on the Rooms tab clockwise: `0`, `90`, `180` or `270` |
+| `hide_rooms` | none | Room ids to leave off the Rooms tab, for example `6, 7` (or a YAML list). The ids are shown in the add-on's map editor when you click a room |
+| `demo` | `false` | Runs the card against a simulated robot. Nothing is sent to the real one |
+
+## Demo mode
+
+Use demo mode to try the card, or a single feature, without the robot.
+
+- **In Home Assistant:** add a second card with `demo: true`. It shows a **Demo** badge. Commands go to the simulated robot, which cleans, returns, washes and dries the mop pads, and charges.
+- **Without Home Assistant:** open `demo.html` from this folder in a browser. It runs the same simulated robot and has buttons for dark mode and different widths.
+
+Open **Demo controls** at the bottom of the card to set each part by hand: a scenario (docked, cleaning, paused, returning, washing, drying), errors, battery, every tank and detergent state, the low-water warning, antiscalant and each consumable's percentage. **Floor plan** switches between room outlines, room boxes only (an older add-on) and no geometry (the room buttons). The demo flat is made up.
+
+**Update load** changes a sensor ten times a second and counts updates, DOM writes and list rebuilds. While it runs, the rebuild counter should not move.
+
+`demo.html` takes these URL parameters: `?scenario=cleaning`, `?lowwater=1`, `?controls=1`, `?dark=1`, `?width=1024`, `?tab=rooms`, `?plan=boxes` (or `none`), `?rotation=90`, `?hide=8,9`. Add `?selftest=1` to run a short check of the update path. It prints its result under the card.
+
+## What the card shows
+
+| Area | Content | Entities |
+| --- | --- | --- |
+| Header | State, battery and charging; detail line; problem banner with **Clear warning** | `vacuum`, `sensor.*_state`, `*_battery_level`, `binary_sensor.*_charging_state`, `binary_sensor.*_problem`, `sensor.*_error` |
+| Station | Dirty water, clean water, detergent (with the Tank B and Fluid C dosing settings), dust bag, antiscalant; where the robot is and what the base is doing; Wash mops, Dry mops, Empty bin, Dry dust bag | `sensor.*_{dirty,clean}_water_tank_status`, `*_detergent_status`, `*_dust_bag_status`, `*_antiscalant`, `*_low_water_warning`, `*_self_wash_base_status`, `*_drying_*`, `select.*_detergent_{b,c}`, `button.*` |
+| Care tab | Maintenance summary, station checks, each consumable with percentage, hours left and a reset button (asks in a popup) | `binary_sensor.*_maintenance`, `sensor.*_<part>_left`, `*_time_left`, `button.*_reset_*` |
+| Rooms tab | A floor plan of the rooms with their doors and the dock. Tap rooms (or focus one and press Enter), then **Start** cleans only those (`clean_segment`). During a run the robot is a green dot with a heading line, its room has a green outline, and finished rooms get a check mark. Without room geometry the tab shows room buttons instead | `camera.*_map` (attributes `rooms`, `floor_plan`, `vacuum_position`, `charger_position`), `vacuum` attributes |
+| Shortcuts tab | Starts a saved shortcut (`start_shortcut`) | `sensor.*_shortcuts` |
+| History tab | One row per cleaning run (task type, skipped rooms, mop washes during the run, area, time); mop washing and drying, dust bin emptying, dust bag drying, drainage, part resets; problems and errors with how long they lasted. Filters: All, Cleaning, Station, Problems | `sensor.*_cleaning_history`; Home Assistant's recorder for `sensor.*_self_wash_base_status`, `*_auto_empty_status`, `*_dust_bag_drying_status`, `*_station_drainage_status`, `binary_sensor.*_problem`, `button.*_reset_*` |
+| Controls | Start / Pause / Resume, Stop, Home, Locate; mode, CleanGenius, suction, mop humidity | `vacuum`, `select.*_cleaning_mode`, `*_cleangenius`, `*_suction_level`, `*_mop_pad_humidity` |
+
+Tank and dust bag windows show states, not levels: the robot reports states only (the clean and dirty water tanks have no level sensor reading in the robot's data). The antiscalant (and detergent, if your robot reports it) is a real percentage.
+
+Consumables, tiles and buttons appear only when your robot has the entity. The reset buttons are disabled by default in Home Assistant; enable the ones you want under the device's entities. A reset asks for confirmation in a popup. Its Reset button ignores clicks for the first 0.6 seconds, so a double-click can't confirm it.
+
+While CleanGenius is on, the add-on makes mode, suction and humidity unavailable. The card then shows the robot's current values read-only, with "Managed by CleanGenius".
+
+CleanGenius lets the robot choose suction, water and passes per room itself (Routine, or Deep for extra passes). It is optional: with it Off, you set mode, suction and humidity yourself. The add-on only lets you change it while no task is open. A paused or interrupted cleaning counts as open until you press Stop. The note under each control tells you why it is locked.
+
+The History tab reads station steps and problems from Home Assistant's recorder. It asks only when you open the tab, and again a few seconds after one of those entities changes while the tab is open. Entities excluded from the recorder are missing from the timeline. The recorder keeps 10 days by default (`purge_keep_days`).
+
+## Rooms seen in a mirror
+
+A large mirror near the floor looks like an opening to the robot's laser sensor. The robot then maps a room behind it that does not exist, and later finds it can't get there. To clean up the map:
+
+1. In the add-on's map editor (Open Web UI, then the map page), click the phantom area on the map. The bar under the map says what it is.
+2. **If it is a room:** choose **Hide room**. The robot keeps the area but no longer offers it as a room, so it disappears from the room list, Home Assistant and this card. It can be shown again or undone under Edits.
+3. **If it is only an outline** (a room in the floor plan that isn't in the room list): there is nothing to hide. Leave it out of the card with `hide_rooms`, and draw a virtual wall along the mirror (Zones, shape "Virtual wall") so the robot stops planning a way through it. Add a no-go zone over the area if the robot still tries to go there.
+4. **Fix the cause:** cover the lower part of the mirror, about 5 to 15 cm above the floor, with matte tape or frosted film. That is where the laser looks. Only a new mapping removes the phantom area from the map for good. That is a destructive edit (the `map_destructive` option), and a backup of the current map is taken first.
+
+## How it stays light
+
+- The card builds its layout once. On each Home Assistant update it checks only the entities it uses, and updates only the elements bound to entities that changed.
+- Each write skips values that are already shown.
+- Lists (consumables, rooms, shortcuts, history) are rebuilt only when their entries change, not when a value changes. The map camera's position updates don't rebuild the room list.
+- The floor plan is drawn once per map (room ids, names, outlines and the dock). A position update writes one CSS transform on the robot marker, and a CSS transition moves it smoothly. Selection and progress only switch classes.
+- The only animation is the robot marker's move (off with "reduce motion"). There are no blur or backdrop filters, and no background timers outside demo mode.
+
+## Adding a phone layout later
+
+The card is made of independent widgets: `Header`, `Station`, `Side` (tabs) and `Controls`. Each one builds its own elements and registers its own bindings. The arrangement is a single CSS grid (`grid-template-areas` in `.card`). A phone layout can rearrange the same widgets with a container query and add a bottom tab bar, without changing them.

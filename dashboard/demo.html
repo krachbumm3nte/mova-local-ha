@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mova-card demo</title>
+<style>
+  body { margin: 0; padding: 24px; background: #eef0f3; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body.dark { background: #111214; color: #e8e8ea;
+    --primary-text-color: #e8e8ea; --secondary-text-color: #9a9aa2; --card-background-color: #1c1d20;
+    --divider-color: rgba(255, 255, 255, .1); --primary-color: #5b95f7; }
+  .bar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 0 auto 16px; font-size: 14px; }
+  .bar strong { margin-right: auto; }
+  #frame { margin: 0 auto; }
+  #result { white-space: pre-wrap; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <strong>mova-card demo (simulated robot, nothing is sent anywhere)</strong>
+  <button id="theme" type="button">Dark / light</button>
+  <label>Width
+    <select id="width">
+      <option value="">Window</option><option>1600</option><option>1280</option><option>1024</option><option>760</option>
+    </select>
+  </label>
+</div>
+<div id="frame"><mova-card id="card"></mova-card></div>
+<pre id="result"></pre>
+<script src="mova-card.js"></script>
+<script>
+  const card = document.getElementById("card");
+  const frame = document.getElementById("frame");
+  const params = new URLSearchParams(location.search);
+  card.setConfig({ type: "custom:mova-card", demo: true, default_tab: params.get("tab") || "care",
+    map_rotation: params.get("rotation") || 0, hide_rooms: params.get("hide") || "" });
+  document.getElementById("theme").onclick = () => document.body.classList.toggle("dark");
+  document.getElementById("width").onchange = (e) => { frame.style.maxWidth = e.target.value ? `${e.target.value}px` : ""; };
+  if (params.get("dark")) document.body.classList.add("dark");
+  if (params.get("width")) frame.style.maxWidth = `${params.get("width")}px`;
+  if (params.get("scenario")) card._demo.scenario(params.get("scenario"));
+  if (params.get("lowwater")) card._demo.set(card._demo.E.lowWater, "low_water");
+  if (params.get("controls")) card.shadowRoot.querySelector("details.demo").open = true;
+  if (params.get("plan")) card._demo.setPlan(params.get("plan"));
+
+  // ?selftest: checks the update path without a browser driver; the result lands in #result.
+  if (params.has("selftest")) (async () => {
+    const out = {};
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const root = card.shadowRoot;
+    const $ = (s) => root.querySelector(s);
+    const stats = customElements.get("mova-card").stats;
+    const demo = card._demo;
+    try {
+      // 1. Sensor load: values change in place, no list is rebuilt, DOM mutations stay small per update.
+      let mutations = 0;
+      const mo = new MutationObserver((m) => { mutations += m.length; });
+      mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+      const r0 = stats.rebuilds, p0 = demo.pushes;
+      demo.setChurn(true, 50);
+      await sleep(2000);
+      demo.setChurn(false);
+      await sleep(50);
+      mo.disconnect();
+      const pushes = demo.pushes - p0;
+      out.churn = { pushes, rebuilds: stats.rebuilds - r0, mutationsPerUpdate: +(mutations / Math.max(1, pushes)).toFixed(2) };
+      out.churnOk = pushes > 10 && stats.rebuilds === r0 && mutations / pushes < 8;
+
+      // 2. Station state reaches its window.
+      demo.set(demo.E.clean, "low_water");
+      const cleanWin = [...root.querySelectorAll(".win")].find((w) => w.textContent.includes("Clean water"));
+      out.stationOk = cleanWin.querySelector(".w-state").textContent === "Low" && cleanWin.dataset.tone === "warn";
+      out.alertShown = !$(".alert").hidden;
+      demo.set(demo.E.clean, "installed");
+
+      // 3. Room selection + Start sends clean_segment and the robot starts cleaning.
+      const tabRooms = [...root.querySelectorAll(".tab")].find((t) => t.textContent === "Rooms");
+      tabRooms.click();
+      out.noMarkerWhileDocked = root.querySelectorAll(".room.current, .proom.current").length === 0;
+      // 3a. The floor plan replaces the room buttons: 9 rooms, tap to select, the robot hidden on the dock.
+      const tap = (n) => n.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      const proom = () => [...root.querySelectorAll(".plan .proom")];
+      const bot = $(".plan .bot");
+      out.planOk = proom().length === 9 && $(".rooms").hidden && !$(".plan").hasAttribute("hidden") && bot.classList.contains("off")
+        && !$(".plan .dock").classList.contains("off");
+      tap(proom()[1]); tap(proom()[2]);
+      out.planSelOk = proom()[1].getAttribute("aria-pressed") === "true" && proom()[2].classList.contains("sel")
+        && proom()[0].getAttribute("aria-pressed") === "false";
+      out.startSub = $(".s-sub").textContent;
+      $(".start").click();
+      await sleep(1200);
+      out.word = $(".word").textContent;
+      out.startLabel = $(".s-label").textContent;
+      out.cleaningOk = out.word === "Cleaning" && out.startLabel === "Pause" && out.startSub === "2 rooms selected";
+      // 3b. While it cleans, the robot moves on the plan by one transform write; nothing is rebuilt.
+      const r1 = stats.rebuilds, pose1 = bot.style.transform;
+      await sleep(2100);
+      const pose2 = bot.style.transform;
+      out.robot = { pose1, pose2, current: proom().findIndex((g) => g.classList.contains("current")) };
+      out.robotOk = !bot.classList.contains("off") && pose1 !== "" && pose1 !== pose2 && stats.rebuilds === r1
+        && out.robot.current === 1;
+
+      // 4. CleanGenius locks the manual selects.
+      [...root.querySelectorAll(".seg-b")].find((b) => b.textContent === "Deep").click();
+      await sleep(100);
+      const modeBtn = [...root.querySelectorAll(".seg-b")].find((b) => b.textContent === "Mop");
+      out.geniusOk = modeBtn.disabled && root.textContent.includes("Managed by CleanGenius");
+
+      // 5. A consumable at 3 % turns the maintenance summary on.
+      demo.setPart({ key: "filter", left: "filter_left", hours: "filter_time_left" }, 3);
+      out.careOk = root.querySelector(".cs-t").textContent === "Needs care";
+      // 6. The current option of each control is highlighted.
+      const pressed = [...root.querySelectorAll('.seg-b[aria-pressed="true"]')].map((b) => b.textContent);
+      out.pressed = pressed;
+      out.pressedOk = pressed.includes("Deep") && root.querySelector('.tab[aria-selected="true"]').textContent === "Rooms";
+      // 7. Reset asks in a popup; a fast second click does not confirm, Cancel changes nothing.
+      [...root.querySelectorAll(".tab")].find((t) => t.textContent === "Care").click();
+      const filterRow = [...root.querySelectorAll(".part")].find((r) => r.querySelector(".p-name").textContent === "Filter");
+      const pctNow = () => filterRow.querySelector(".p-pct").textContent;
+      const before = pctNow();
+      const dlg = root.querySelector("dialog.confirm");
+      filterRow.querySelector(".btn").click();
+      out.dialogOpen = dlg.open;
+      dlg.querySelector(".btn.danger").click();
+      out.fastClickIgnored = dlg.open && pctNow() === before;
+      [...dlg.querySelectorAll(".btn")].find((b) => b.textContent === "Cancel").click();
+      await sleep(50);
+      out.cancelOk = !dlg.open && pctNow() === before;
+      filterRow.querySelector(".btn").click();
+      await sleep(700);
+      dlg.querySelector(".btn.danger").click();
+      await sleep(100);
+      out.resetOk = !dlg.open && pctNow() === "100 %";
+
+      // 8. History: one row per run, plus station steps, resets and problems from the recorder; the filter works.
+      [...root.querySelectorAll(".tab")].find((t) => t.textContent === "History").click();
+      await sleep(300);
+      const rows = [...root.querySelectorAll(".h-row .h-m")].map((n) => n.textContent);
+      out.historyRows = rows.slice(0, 8);
+      out.historyOk = !rows.some((t) => /sweep|mopp/i.test(t)) && rows.includes("Cleaning · Hallway skipped")
+        && ["Mop washing", "Mop drying", "Dust bin emptied", "Error: Main brush", "Filter reset", "Dust bag check"].every((x) => rows.includes(x))
+        && rows.some((t) => t.endsWith("1 mop wash"));
+      [...root.querySelectorAll(".h-top .seg-b")].find((b) => b.textContent === "Problems").click();
+      const probRows = [...root.querySelectorAll(".h-row .h-m")].map((n) => n.textContent);
+      out.problemFilterOk = probRows.length >= 3 && probRows.every((t) => !/^(Mop|Dust bin|Cleaning|Room cleaning)/.test(t));
+
+      // 9. Fallbacks: room boxes without outlines; room buttons without geometry.
+      [...root.querySelectorAll(".tab")].find((t) => t.textContent === "Rooms").click();
+      demo.setPlan("boxes");
+      out.boxesOk = proom().length === 9 && proom().every((g) => g.querySelector("polygon").getAttribute("points").split(" ").length === 4);
+      demo.setPlan("none");
+      out.chipsOk = $(".plan").hasAttribute("hidden") && !$(".rooms").hidden && root.querySelectorAll(".rooms .room").length === 9;
+      demo.setPlan("outline");
+      out.backOk = !$(".plan").hasAttribute("hidden") && proom()[0].querySelector("polygon").getAttribute("points").split(" ").length === 6;
+      // 10. hide_rooms leaves rooms out.
+      const other = document.createElement("mova-card");
+      other.setConfig({ type: "custom:mova-card", demo: true, default_tab: "rooms", hide_rooms: "8, 9" });
+      document.body.append(other);
+      await sleep(50);
+      out.hideOk = other.shadowRoot.querySelectorAll(".plan .proom").length === 7;
+      other.remove();
+
+      out.pass = out.planOk && out.planSelOk && out.robotOk && out.boxesOk && out.chipsOk && out.backOk && out.hideOk
+        && out.noMarkerWhileDocked && out.problemFilterOk && out.dialogOpen && out.fastClickIgnored && out.cancelOk && out.resetOk && out.historyOk && out.pressedOk && out.churnOk && out.stationOk && out.alertShown && out.cleaningOk && out.geniusOk && out.careOk;
+    } catch (e) {
+      out.error = String(e && e.stack || e);
+      out.pass = false;
+    }
+    document.getElementById("result").textContent = "SELFTEST " + JSON.stringify(out);
+  })();
+</script>
+</body>
+</html>
