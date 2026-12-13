@@ -262,3 +262,16 @@ def test_robot_refusal_voids_the_edit(tmp_path):
 def test_route_is_class_r_for_ha(tmp_path):
     e = env(tmp_path)
     assert e.p.routes[("POST", "/api/mapedit/furniture")][1] == "ha"
+
+
+def test_a_robot_type_is_removed_only_when_allowed(tmp_path):
+    e = env(tmp_path)
+    assert post(e, remove=[2])[0] == 400 and e.ctx.robot_calls() == []  # type 27 without the flag
+    assert post(e, remove=[2], allow_unknown="yes")[0] == 400 and e.ctx.robot_calls() == []
+    assert post(e, move=[{"id": 2, "x": 0, "y": 0}], allow_unknown=True)[0] == 400  # never moved
+    assert e.ctx.robot_calls() == []
+    assert post(e, remove=[2], allow_unknown=True)[0] == 200
+    assert sent(e) == [echo(PLANT), echo(BED), echo(ODD, 3), echo(STAND)]
+    reupload(e, [PLANT, BED, STAND])  # the robot dropped it
+    assert undo(e)[0] == 200
+    assert sent(e) == [echo(PLANT), echo(BED), echo(STAND), ODD[:13] + [1, 1]]

@@ -33,7 +33,9 @@ Class R routes (peer class "ha"; POST bodies are JSON objects, unknown keys refu
     GET  /api/mapedit/multi_floor   {"on": bool | None (unread), "maps": saved map count | None (no /9)}
     POST /api/mapedit/furniture     {"map_id", "add"?: [{"type": 1-25, "x", "y", "w"?, "h"?, "angle"?: 0|90|180|270}],
                                     "move"?: [{"id", "x", "y", "w"?, "h"?, "angle"?}], "remove"?: [ids],
-                                    "read"?: funiture_info as read}: ids are indexes in funiture_info (fids repeat);
+                                    "read"?: funiture_info as read, "allow_unknown"?: bool (remove may then take
+                                    a type outside 1-25: the robot's own items; experimental)}: ids are indexes in
+                                    funiture_info (fids repeat);
                                     read is required with move/remove, 409 when /9 changed since. mapfurniture_v2,
                                     the full list (report furniture.md, set_furniture); only a saved map whose tail
                                     has funiture_info (409 otherwise: the v1 mapfurniture/mfet form is not built); not
@@ -454,12 +456,14 @@ def _furniture_list(rows, moved, gone, added):
     return sent
 
 
-def set_furniture(model, add, move, remove, read=None):
+def set_furniture(model, add, move, remove, read=None, allow_unknown=False):
     """({"mapfurniture_v2": the full list}, the undo record). move/remove ids are indexes in funiture_info; `read` is
     that list as the caller read it (required with move or remove, 409 when /9 changed since: an index from an older
     read could hit another row). An added item gets the smallest fid no row uses, room 0, the catalogue size,
     scale 1. A rotate-only change goes out as editType 1 (the app sends 0 [inferred: whether the robot applies a
-    rotated row sent as 0 is unknown]). Types outside 1-25 and rows already editType 3 are echoed, never edited.
+    rotated row sent as 0 is unknown]). Types outside 1-25 and rows already editType 3 are echoed, never edited;
+    allow_unknown lets `remove` (only) take a row of a type outside 1-25 (the robot's own items, e.g. 27/28, which
+    the app never shows) [inferred: whether the robot keeps such a removal, or adds the item again, is unknown].
     The undo record holds the list as read and what changed; furniture_undo builds the undo from the list the robot
     holds then."""
     rows = _furniture_rows(model)
@@ -470,9 +474,10 @@ def set_furniture(model, add, move, remove, read=None):
         _need(read == rows, "the robot's furniture list changed since the page read it: press "
                                 "\"Discard furniture changes\", then make them again", 409)
 
-    def target(i):
+    def target(i, unknown=False):
         _need(_int(i, 0, len(rows) - 1), f"no furniture row {i!r}")
-        _need(rows[i][1] in mapdata.FURNITURE and rows[i][13] != DELETED, f"furniture row {i} cannot be edited")
+        _need((unknown or rows[i][1] in mapdata.FURNITURE) and rows[i][13] != DELETED,
+              f"furniture row {i} cannot be edited")
         return i
 
     moved = {}
@@ -481,7 +486,7 @@ def set_furniture(model, add, move, remove, read=None):
         r = rows[i]
         _need(r[9] in ROTATIONS, f"furniture row {i} has an angle the app never sends", 409)
         moved[i] = _moved(r, *_place(m, ("id", "x", "y"), r[1], int(r[9]), (r[3], r[4])))
-    gone = {target(i) for i in remove}
+    gone = {target(i, allow_unknown) for i in remove}
     _need(len(moved) + len(gone) == len(set(moved) | gone) == len(move) + len(remove),
           "each id may be moved or removed once")
     used, added = {r[0] for r in rows}, []
@@ -873,12 +878,14 @@ class MapEdit:
         return await self._tail_edit(ctx, body, ("carpets",), build, "carpet_cleanset")
 
     async def _furniture(self, ctx, body):
-        keys = ("add", "move", "remove", "read")
+        keys = ("add", "move", "remove", "read", "allow_unknown")
         _keys(body, ("map_id",), keys)
+        _need(type(body.get("allow_unknown", False)) is bool, "allow_unknown must be true or false")
         _need(not entities.task_open(ctx.cache), "not while a task is open", 409)  # furniture.md §4 (stop dialog)
         return await self._tail_edit(ctx, body, tuple(k for k in keys if k in body),
                                      lambda m: set_furniture(m, body.get("add", []), body.get("move", []),
-                                                             body.get("remove", []), body.get("read")), "furniture")
+                                                             body.get("remove", []), body.get("read"),
+                                                             body.get("allow_unknown", False)), "furniture")
 
     async def _select(self, ctx, body):
         """Select one of the saved maps: 6/2 {"sm": {}, "mapid"} (PROTOCOL §9), the app's map list with multi-floor
