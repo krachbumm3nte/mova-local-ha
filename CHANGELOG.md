@@ -2,6 +2,14 @@
 
 Earlier versions, from 0.1.6 (public on 5 December 2026), are in the git history.
 
+## 0.3.17
+
+The map page answers every button. The pressed button shows a spinner while it works, then a tick or a cross, and the section it belongs to says what happened (the robot's refusal text, if it refused). After a map edit the page waits for the robot to upload the changed map, then shows it, instead of asking you to press Reload. `GET /api/map` has a new `version` field for this.
+
+Click a room or a piece of furniture on the map to act on it: rename or hide a room (and, with `map_destructive` on, start a merge), remove or keep furniture. A room seen in a large mirror can be hidden this way. Furniture the robot found itself (types the app never shows, such as 27 and 28) is now drawn as a faint outline without a label, so room names stay readable. Removing one is experimental: tick "Allow removing robot-detected items", and the page takes a map backup before sending. `POST /api/mapedit/furniture` accepts `"allow_unknown": true` for this; it lets `remove` (never `move` or `add`) take such a row, and undo works as for other furniture. Whether the robot keeps the removal or adds the item again is not known yet.
+
+`camera.<P>_map` has a new attribute `floor_plan`: the room outlines and doors of the saved map (`walls_info`, in mm), without hidden rooms. The dashboard card in `dashboard/` draws its Rooms tab from it and shows the robot's position during a run.
+
 ## 0.3.16
 
 A camera that was never activated in the vendor app can get a first PIN on the setup page without editing `setup.json`. Reading the PIN state now records that the robot has no PIN when it answers `no_pin` and the add-on has no PIN of its own. As two users found, the robot takes a first PIN only after the button step: switch the button reset on, press Dock 3 times, wait for the voice prompt, then set the PIN. Once the robot takes the PIN, the add-on switches the button reset off again. Reported in [#15](https://github.com/JustAnotherPU/mova-local-ha/issues/15) and [#2](https://github.com/JustAnotherPU/mova-local-ha/issues/2).
