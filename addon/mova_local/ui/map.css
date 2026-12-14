@@ -33,6 +33,9 @@ button.bad::after { content: " \2717"; color: var(--nogo); font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { button.busy::after { animation: none; border-right-color: currentColor; } }
 .sec-status { margin: .4rem 0; padding: .3rem .6rem; border-left: 4px solid var(--focus); }
 .sec-status:empty { display: none; }
+.btn-status { margin-left: .5rem; font-size: .9em; }
+.btn-status:empty { display: none; }
+button.bad + .btn-status { color: var(--nogo); }
 .wait { margin: .4rem 0; padding: .4rem .7rem; border-radius: 6px; border: 1px solid var(--focus); max-width: 46rem; }
 .wait[data-state="on"]::before { content: ""; display: inline-block; width: .8em; height: .8em; margin-right: .5em;
   border: 2px solid var(--focus); border-right-color: transparent; border-radius: 50%; vertical-align: -.1em;

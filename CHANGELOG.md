@@ -2,6 +2,10 @@
 
 Earlier versions, from 0.1.6 (public on 5 December 2026), are in the git history.
 
+## 0.3.19
+
+On the map page a button no longer seems to do nothing. The result is written right next to the button pressed, not only at the top of its section, which can be out of view in a long section. An action that cannot start yet (no name typed, nothing ticked) shows a cross and says why. While `map_destructive` is off, each destructive button says so next to it. Map the home again explains the steps (multi-floor on, map, select the new map, delete the faulty one), and after Start mapping the page waits up to 30 minutes for the new map instead of 90 seconds.
+
 ## 0.3.18
 
 The entity id check on the setup page says what it checked and why it failed: which entity id it asked Home Assistant about, which integration holds it, and that entity's unique id. After a reinstall, or a move to another copy of the add-on, the existing entities belong to a mova-local add-on, but the new copy does not know the robot's device id until the robot connects. The check now says so ("robot_unknown") instead of reporting the ids as held by the mqtt integration.

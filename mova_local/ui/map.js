@@ -215,7 +215,8 @@ const CARPET_TYPES = {5: "long pile", 6: "short pile", 7: "other"};
 const CLEANSET_FROM = {0: "Detected carpet", 1: "Added carpet", 2: "Room carpet"};
 const CLEANSET_TYPES = [[1, "Avoid"], [2, "Lift the mop"], [3, "Remove the mop"], [6, "Ignore"], [7, "Cross"]];
 const CLEANSET_BITS = [[1, "First"], [2, "Boost"], [4, "Fine"], [8, "Side brush"], [16, "Raise"]];  // [unpinned] names
-const TEMP_NAME = "temporary map", NEW_MAP = "new map";  // mapedit.TEMP_NAME, mapedit.NEW_MAP
+const TEMP_NAME = "temporary map", NEW_MAP = "new map";
+const X_OFF = "Off: needs the map_destructive option (add-on Configuration).";  // mapedit.TEMP_NAME, mapedit.NEW_MAP
 const CUSTOM_CLEAN = 25;  // the app's own shortcut: never renamed, edited or deleted
 const S = {map: null, edits: null, editsWhy: "", vault: null, vaultWhy: "", rooms: null, roomsWhy: "",
            lists: null, changed: new Set(), carpetAdd: [], carpetRemove: new Set(), furn: null, furnRead: null, cruisePoints: [],
@@ -225,14 +226,38 @@ const S = {map: null, edits: null, editsWhy: "", vault: null, vaultWhy: "", room
            allowUnknown: false};
 const BUSY_AFTER = 150;  // ms before a running action shows its spinner (local-only actions never flicker)
 const FLASH_MS = 2500;  // how long a pressed button shows the result
-const WAIT_STEP = 3000, WAIT_MS = 90000;  // polling for the robot's new map after an edit
+const WAIT_STEP = 3000;  // polling for the robot's new map after an edit
+const EDIT_WAIT = {ms: 90000, waiting: "Waiting for the robot to send the changed map (usually under a minute)...",
+                   late: "The robot has not sent the changed map yet. Press Reload in a minute."};
+// a fast mapping run took 11 minutes in the tests (docs/TESTED.md); mapping while cleaning takes a whole clean
+const MAPPING_WAIT = {ms: 30 * 60000, waiting: "The robot is mapping. Fast mapping takes about 10 to 15 minutes; " +
+                        "the new map shows here when the robot is done and sends it...",
+                      late: "No new map yet. If the robot is still mapping, press Reload when it is back on the dock."};
 
 function $(id) { return document.getElementById(id); }
 
-// The top line, and the status line of the section whose button started the running action.
+// The top line, the status line of the section whose button started the running action, and the line next to
+// that button (a long section's own line can be out of view).
 function say(text) {
   $("status").textContent = text || "";
   if (S.actSec) secStatus(S.actSec).textContent = text || "";
+  if (S.actBtn && S.actBtn.id) btnStatus(S.actBtn).textContent = text || "";
+}
+
+// An action that cannot start yet: say why, and the button shows a cross.
+function refuse(text) {
+  say(text);
+  S.outcome = false;
+}
+
+// The small text right after a page button (created on demand; the section's status line is the one announced).
+function btnStatus(btn) {
+  let n = btn.nextElementSibling;
+  if (!n || !n.classList.contains("btn-status")) {
+    n = el("span", "btn-status");
+    btn.after(n);
+  }
+  return n;
 }
 
 function secStatus(sec) {
@@ -264,20 +289,22 @@ async function after(res, done, tasks) {
     renderTasks();
   } else {
     await refresh(false);
-    if (S.outcome && typeof S.lastPost === "string" && S.lastPost.split("/")[1] === "mapedit") watchMap();
+    if (!S.outcome || typeof S.lastPost !== "string" || S.lastPost.split("/")[1] !== "mapedit") return;
+    if (S.lastPost.split("/").pop() === "mapping") watchMap(MAPPING_WAIT);
+    else watchMap(EDIT_WAIT);
   }
 }
 
 // After a map edit: read api/map every few seconds until the robot has uploaded the map again (its version
 // changes), then show the new map. Only reads; a newer edit takes over the wait.
-async function watchMap() {
+async function watchMap(how) {
   const since = S.verBefore, n = ++S.waitN;
   if (S.map && S.map.version !== since) {
     showWait("Map updated: the robot sent the changed map.", "done", n);
     return;
   }
-  showWait("Waiting for the robot to send the changed map (usually under a minute)...", "on", n);
-  const end = Date.now() + WAIT_MS;
+  showWait(how.waiting, "on", n);
+  const end = Date.now() + how.ms;
   while (Date.now() < end) {
     await new Promise(r => setTimeout(r, WAIT_STEP));
     if (n !== S.waitN) return;
@@ -291,7 +318,7 @@ async function watchMap() {
       return;
     }
   }
-  showWait("The robot has not sent the changed map yet. Press Reload in a minute.", "late", n);
+  showWait(how.late, "late", n);
 }
 
 function showWait(text, state, n) {
@@ -1126,6 +1153,12 @@ function fill(id, options) {
 function renderX() {
   const on = !!(S.map && S.map.destructive_enabled === true);
   $("x-panel").disabled = !on;
+  // a disabled button takes no click, so it says right next to it why (the panel's note can be far above)
+  for (const b of $("x-panel").querySelectorAll("button[id]")) {
+    const n = btnStatus(b);
+    if (!on) n.textContent = X_OFF;
+    else if (n.textContent === X_OFF) n.textContent = "";
+  }
   $("x-state").textContent = on ? "Available. Each edit takes a backup first and checks that the robot is on its " +
     "dock with no task. It cannot be undone." : "Off: turn on the map_destructive option to use these. A backup of the map " +
     "is taken before each one, and a vault archive can be restored.";
@@ -1284,7 +1317,7 @@ function addShape(mode, item) {
     S.lists[mode].push({box: item, raw: null});
     S.changed.add(mode);
   } else {
-    say("This list cannot be edited here.");
+    refuse("This list cannot be edited here.");
     return;
   }
   renderOverlay();
@@ -1302,7 +1335,7 @@ async function doAddShape() {
     return;
   }
   if (!mode || v.some(x => x === null || !Number.isInteger(x))) {
-    say("Pick a shape and type four whole numbers (millimetres).");
+    refuse("Pick a shape and type four whole numbers (millimetres).");
     return;
   }
   const item = mode === "split" || (KINDS[mode] && KINDS[mode][3] === "line") ? v :
@@ -1379,7 +1412,7 @@ async function doCarpetDrop(b) {
 async function doSendCarpets() {
   const body = S.map && S.map.map ? carpetBody(S.map.map_id, S.carpetAdd, [...S.carpetRemove]) : null;
   if (!body) {
-    say("No carpet changes to send.");
+    refuse("No carpet changes to send.");
     return;
   }
   const res = await post("api/mapedit/carpets", body);
@@ -1417,7 +1450,7 @@ async function doResetWalls() {
 async function doSendWall() {
   const w = pickedWall(), to = int("wall-pos");
   if (!w || to === null || to === w.pos) {
-    say("Pick a wall and a new position first.");
+    refuse("Pick a wall and a new position first.");
     return;
   }
   await after(await post("api/mapedit/floor_plan/wall", wallMoveBody(S.map.map_id, w, to)),
@@ -1440,7 +1473,7 @@ async function doFurnRemove(b) {
   const i = Number(b.dataset.n), f = S.furn ? S.furn[i] : null;
   if (!f) return;
   if (f.fixed && !S.allowUnknown && f.op !== "remove") {
-    say("Tick \"Allow removing robot-detected items\" first.");
+    refuse("Tick \"Allow removing robot-detected items\" first.");
     return;
   }
   if (f.op === "add") {
@@ -1468,7 +1501,7 @@ async function doFurnDiscard() {
 async function doSendFurniture() {
   const body = S.map && S.map.map && S.furn ? furnitureBody(S.map.map_id, S.furn, S.furnRead) : null;
   if (!body) {
-    say("No furniture changes to send.");
+    refuse("No furniture changes to send.");
     return;
   }
   let note = "";
@@ -1502,7 +1535,7 @@ async function doFloorsAll() {
     items.push(material === 1 ? {room: r.id, material, direction} : {room: r.id, material});
   }
   if (!items.length) {
-    say("No floor was changed.");
+    refuse("No floor was changed.");
     return;
   }
   const res = await post("api/rooms/floor", {rooms: items});
@@ -1583,7 +1616,7 @@ async function doUndo() {
 
 async function doBackup() {
   if (!S.map || !S.map.map) {
-    say("No selected map to back up.");
+    refuse("No selected map to back up.");
     return;
   }
   say("Backing up: this can take a minute...");
@@ -1605,7 +1638,7 @@ function tickedRooms() {
 async function doShortcutCreate() {
   const tasks = shortcutTasks(tickedRooms());
   if (!tasks || !$("sc-name").value) {
-    say("Tick at least one room and type a name.");
+    refuse("Tick at least one room and type a name.");
     return;
   }
   const res = await post("api/shortcuts/create", {name: $("sc-name").value, tasks});
@@ -1615,7 +1648,7 @@ async function doShortcutCreate() {
 async function doShortcutEdit(b) {
   const tasks = shortcutTasks(tickedRooms());
   if (!tasks) {
-    say("Tick at least one room first.");
+    refuse("Tick at least one room first.");
     return;
   }
   const res = await post("api/shortcuts/edit", {id: Number(b.dataset.id), tasks});
@@ -1647,7 +1680,7 @@ async function doShortcutPin(b) {
 // Class X, ingress only: the name exactly as typed, never filled by the script.
 async function doShortcutDelete() {
   if (!$("sc-delete-confirm").value || int("sc-delete-id") === null) {
-    say("Pick a shortcut and type its name first.");
+    refuse("Pick a shortcut and type its name first.");
     return;
   }
   const body = {id: int("sc-delete-id"), confirm: $("sc-delete-confirm").value};
@@ -1666,7 +1699,7 @@ async function doTasksReload() {
 async function doCruiseCreate() {
   const time = $("cruise-time").value;
   if (!S.cruisePoints.length || !time) {
-    say("Click at least one point on the map and pick a time.");
+    refuse("Click at least one point on the map and pick a time.");
     return;
   }
   const days = DAYS.map((d, i) => i).filter(i => $("cruise-d" + i).checked);
@@ -1701,7 +1734,7 @@ async function doCruiseDelete(b) {
 async function doDndAdd() {
   const start = $("dnd-start").value, end = $("dnd-end").value;
   if (!start || !end) {
-    say("Pick a start and an end time.");
+    refuse("Pick a start and an end time.");
     return;
   }
   const res = await post("api/settings/dnd", {op: "add", start, end});
@@ -1742,7 +1775,7 @@ async function doSelectMap() {
   if (!$("map-pick").options.length) showSavedMaps();
   const id = parseInt($("map-pick").value, 10);
   if (!Number.isInteger(id)) {
-    say("No saved map to select.");
+    refuse("No saved map to select.");
     return;
   }
   await after(await post("api/mapedit/select", {map_id: id}), "Map selected.");
@@ -1783,23 +1816,23 @@ async function freshFrame() {
   }
 }
 
-async function xSend(path, body, confirmId) {
+async function xSend(path, body, confirmId, done) {
   if (!$(confirmId).value) {
-    say("Type the name first.");
+    refuse("Type the name first.");
     return;
   }
   say("Asking the robot for a fresh map, then sending...");
   await freshFrame();
   const res = await post(path, {...body, confirm: $(confirmId).value});
   $(confirmId).value = "";
-  await after(res, "Done.");
+  await after(res, done || "Done.");
 }
 
 async function doMerge() {
   const ticked = rooms().filter(r => $("xm-" + r.id) && $("xm-" + r.id).checked).map(r => r.id);
   const list = mergeRooms(int("x-merge-a"), ticked);
   if (list.length < 2 || list.length > 20) {
-    say("Tick 1 to 19 rooms besides the first room.");
+    refuse("Tick 1 to 19 rooms besides the first room.");
     return;
   }
   const body = {map_id: S.map.map_id, rooms: list};
@@ -1809,7 +1842,7 @@ async function doMerge() {
 
 async function doSplit() {
   if (!S.splitLine) {
-    say("Draw the split line first (shape \"Split line\").");
+    refuse("Draw the split line first (shape \"Split line\").");
     return;
   }
   const body = {map_id: S.map.map_id, room: int("x-split-room"), line: S.splitLine};
@@ -1832,7 +1865,8 @@ async function doRestore() {
 }
 
 async function doMapping() {
-  await xSend("api/mapedit/x/mapping", {mode: $("x-mapping-mode").value}, "x-mapping-confirm");
+  await xSend("api/mapedit/x/mapping", {mode: $("x-mapping-mode").value}, "x-mapping-confirm",
+    "Mapping started: the robot leaves the dock and maps the home.");
 }
 
 // ---------------------------------------------------------------- wiring
