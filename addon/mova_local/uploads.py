@@ -3,8 +3,12 @@
 PUT/POST under a known prefix streams to `<target>.part` in 64 KiB pieces, then renames it (atomic).
 Every other method gets 200 "ok" with Allow: the robot probes first and gives up on a 405.
 GET and HEAD under /voice/ are the voice-pack file route (EXTRAS §5.1), matched before that answer.
-GET and HEAD under /mapvault/ serve a map-vault archive for a restore (PHASE2 §B3): to device_ip only, and only
+GET and HEAD under /mapvault/ serve a map-vault archive for a restore (PHASE2 §B3): to the robot only, and only
 a name the vault issued (mapvault.Vault.issue). After each stored upload the vault (if any) gets a copy (§B3 step 1).
+
+"The robot" is device_ip when set, else the address of the robot's first accepted MQTT CONNECT (robot_ip(), the same
+address the hub falls back to). Without either, no upload reaches the vault or the live map and nothing is served.
+Uploads from other hosts are refused only while device_ip is set (a learned address may change with DHCP).
 """
 import asyncio
 import logging
@@ -21,12 +25,13 @@ ALLOW = "PUT, POST, GET, HEAD, OPTIONS"
 
 
 class Uploads:
-    def __init__(self, store, device_ip="", vault=None, on_frame=None):
+    def __init__(self, store, device_ip="", vault=None, on_frame=None, robot_ip=None):
         self.store = store
         self.device_ip = device_ip
+        self.robot_ip = robot_ip  # () -> the robot's learned MQTT peer address or None; used while device_ip is empty
         self.vault = vault
         self.on_frame = on_frame  # called with the I-frame of a live map upload (/0, /1), see _live_frame
-        self._warned = self._voice_warned = False
+        self._warned = self._voice_warned = self._skip_warned = False
 
     async def handle(self, req):
         if req.method in ("GET", "HEAD") and (req.path + "/").startswith("/voice/"):
@@ -66,23 +71,29 @@ class Uploads:
             part.unlink(missing_ok=True)
             raise
         log.info("upload stored under %s (%d bytes)", prefix, size)  # R6: the object name carries the DID
-        if self.vault is not None and self.device_ip:  # without device_ip any LAN host could seed the vault
+        robot = self._from_device(req)  # else any LAN host could seed the vault or the live map
+        if not robot and not self._skip_warned and (self.vault is not None or self.on_frame is not None):
+            self._skip_warned = True  # once: the reason map backups wait in vain
+            log.warning("an upload did not come from the robot's address (device_ip, or the address of its MQTT "
+                        "connection: %s): not used for map backups or the live map",
+                        "set" if self.device_ip else "known" if self._robot_ip() else "not known yet")
+        if self.vault is not None and robot:
             try:
                 await asyncio.to_thread(self.vault.on_upload, prefix, req.path[len(prefix):], target)
             except Exception as e:  # the robot's upload is stored; a vault problem must not fail it
                 log.warning("map vault copy failed: %s", type(e).__name__)
-        if self.on_frame is not None and self.device_ip:  # as the vault: only the robot may feed the live map
+        if self.on_frame is not None and robot:
             frame = await asyncio.to_thread(_live_frame, req.path[len(prefix):], target)
             if frame is not None:
                 self.on_frame(frame)
         return 200, "ok", {}
 
     async def _voice(self, req):
-        """EXTRAS §5.1/§2.2: one pack file, to device_ip only. Off (403) while device_ip is empty.
-        Only a pack the catalogue lists and whose size and MD5 match it is served."""
-        if not self.device_ip and not self._voice_warned:
+        """EXTRAS §5.1/§2.2: one pack file, to the robot only (device_ip, else its learned address; 403 without
+        either). Only a pack the catalogue lists and whose size and MD5 match it is served."""
+        if not self.device_ip and not self._robot_ip() and not self._voice_warned:
             self._voice_warned = True
-            log.warning("device_ip not set: voice pack files are not served")
+            log.warning("device_ip not set and the robot has not connected yet: voice pack files are not served")
         if not self._from_device(req):
             return 403, "forbidden", {}
         name = req.path[len("/voice/"):]
@@ -94,7 +105,7 @@ class Uploads:
         return _stream(*opened)
 
     async def _mapvault(self, req):
-        """PHASE2 §B3 step 4, R15: the archive a restore names, to device_ip only, exact issued name only."""
+        """PHASE2 §B3 step 4, R15: the archive a restore names, to the robot only, exact issued name only."""
         if not self._from_device(req):
             return 403, "forbidden", {}
         path = self.vault.served_file(req.path[len("/mapvault/"):]) if self.vault is not None else None
@@ -108,8 +119,13 @@ class Uploads:
         log.info("map vault file served (%d bytes)", size)
         return _stream(f, size)
 
+    def _robot_ip(self):
+        ip = self.robot_ip() if self.robot_ip is not None else None
+        return _peer_ip(ip) if isinstance(ip, str) else None
+
     def _from_device(self, req):
-        device = _peer_ip(self.device_ip) if self.device_ip else None  # an unparseable device_ip refuses all
+        """From the robot: device_ip when set (an unparseable one refuses all), else its learned MQTT address."""
+        device = _peer_ip(self.device_ip) if self.device_ip else self._robot_ip()
         return device is not None and _peer_ip(req.peer or "") == device
 
 

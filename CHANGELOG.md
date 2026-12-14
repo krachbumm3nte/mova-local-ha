@@ -2,6 +2,10 @@
 
 Earlier versions, from 0.1.6 (public on 5 December 2026), are in the git history.
 
+## 0.3.20
+
+Map backups no longer time out on an install without `device_ip`. A backup waits for the archive the robot uploads, and the add-on used to look at uploads only from the `device_ip` address. With the option empty, as on a new install or another copy of the add-on (the setup page's value lives in that copy's own data), every backup ended in "no new archive within 60 s", and so every destructive map edit was refused. The address of the robot's MQTT connection now stands in for `device_ip`. The add-on log says once when an upload is not used because it did not come from the robot. A vault that has no copy of the robot's recovery list yet watches the names in the newest stored one.
+
 ## 0.3.19
 
 On the map page a button no longer seems to do nothing. The result is written right next to the button pressed, not only at the top of its section, which can be out of view in a long section. An action that cannot start yet (no name typed, nothing ticked) shows a cross and says why. While `map_destructive` is off, each destructive button says so next to it. Map the home again explains the steps (multi-floor on, map, select the new map, delete the faulty one), and after Start mapping the page waits up to 30 minutes for the new map instead of 90 seconds.

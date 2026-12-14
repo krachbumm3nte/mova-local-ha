@@ -5,6 +5,7 @@ Layout: <data>/mapvault/<map id>/<UTC>-<sha256[:8]>[.list], never overwritten (o
   the folder of every map id it names.
 - no suffix: a recovery archive, i.e. a stored upload whose object name is an `objname` of the newest list.
   Which object name the robot gives an archive is [unpinned] until Q2; nothing here assumes one.
+- With no list of its own, the vault watches the names in the newest stored upload /8 (copies nothing from it).
 - `<name>.saved9`: a copy of upload /9 taken when a backup before an edit (or a manual backup) succeeded. Its
   archive is "kept": pruning never removes it. Otherwise each map keeps its newest KEEP lists and KEEP archives.
 
@@ -60,7 +61,7 @@ class Vault:
         self.store, self.root, self._clock, self._now = store, store.root / VAULT, clock, now
         self._issued = {}  # served name -> (path, deadline)
         self.arrivals = []  # (seq, map id, entry name, upload mtime_ns), one per archive upload seen
-        self._list = self._newest_list()
+        self._list = self._newest_list() or self._stored_list()
         self._seen = {k for k in (self._stat(o) for _, o in self._list) if k}  # a restart sees no old arrivals
 
     # ---- copies ----
@@ -102,6 +103,20 @@ class Vault:
         if not lists:
             return []
         return [(m, e["objname"]) for e in mapdata.recovery_maps(lists[-1].read_bytes())
+                if (m := _map_id(e["map_id"])) is not None and isinstance(e["objname"], str)]
+
+    def _stored_list(self):
+        """The object names of the newest stored upload /8, for a vault that has no list of its own yet (a new
+        install, or uploads the vault did not see because the robot's address was not known). Only the names to
+        watch are taken: nothing is copied, so a file another host stored cannot become an archive."""
+        base = self.store.uploads / "ali_dreame"
+        try:
+            found = [p for p in base.rglob(RECOVERY_LIST) if p.is_file()] if base.is_dir() else []
+            newest = max(found, key=lambda p: p.stat().st_mtime_ns) if found else None
+            data = newest.read_bytes() if newest else b""
+        except OSError:
+            return []
+        return [(m, e["objname"]) for e in mapdata.recovery_maps(data)
                 if (m := _map_id(e["map_id"])) is not None and isinstance(e["objname"], str)]
 
     def _copy(self, data, map_id, suffix):

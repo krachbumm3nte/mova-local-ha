@@ -326,6 +326,51 @@ def test_no_vault_copy_while_device_ip_is_empty(tmp_path):
     run(go())
 
 
+def test_without_device_ip_the_robots_learned_address_feeds_the_vault(tmp_path):
+    """device_ip empty: the address of the robot's MQTT connection stands in for it (a new install of the fork had
+    every map backup time out because no upload reached the vault)."""
+    store = Store(tmp_path)
+    v = Vault(store)
+    learned = [None]
+
+    async def go():
+        u = Uploads(store, "", vault=v, robot_ip=lambda: learned[0])
+        assert (await u.handle(Req(MAP_PREFIX + LIST_OBJ, method="PUT", body=recovery_list())))[0] == 200
+        assert not (store.root / "mapvault").exists()  # robot not connected yet: nothing trusted
+        learned[0] = "::ffff:" + DEVICE  # as a dual-stack listener reports it
+        other = "192.0.2.99"
+        assert (await u.handle(Req(MAP_PREFIX + LIST_OBJ, peer=other, method="PUT", body=recovery_list())))[0] == 200
+        assert not (store.root / "mapvault").exists()
+        assert (await u.handle(Req(MAP_PREFIX + LIST_OBJ, method="PUT", body=recovery_list())))[0] == 200
+        assert (await u.handle(Req(MAP_PREFIX + ARCHIVE_OBJ, method="PUT", body=b"arch")))[0] == 200
+        assert len(v.arrivals) == 1
+        assert (await u.handle(Req("/mapvault/nothing-issued")))[0] == 404  # the robot: past the 403
+        assert (await u.handle(Req("/mapvault/nothing-issued", peer=other)))[0] == 403
+    run(go())
+
+
+def test_a_vault_without_a_list_watches_the_stored_recovery_list(tmp_path):
+    """The robot's /8 came in before the vault saw uploads: its names are watched, nothing of it is copied, and the
+    archive the robot uploads after a backup request is found without a new /8."""
+    store = Store(tmp_path)
+    for obj, data in ((LIST_OBJ, recovery_list()), (ARCHIVE_OBJ, b"old-archive")):
+        path = store.resolve_upload(obj)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    os.utime(store.resolve_upload(ARCHIVE_OBJ), (1_000_000, 1_000_000))
+    v = Vault(store)
+    assert v.arrivals == [] and not (store.root / "mapvault").exists()
+
+    class ArchiveOnly(Robot):
+        async def call(self, method, params, key=None, period=1.0):
+            if method == "action":
+                put(self.store, self.vault, ARCHIVE_OBJ, b"fresh-archive")
+                return {"code": 0}
+            return await super().call(method, params)
+    name = run(v.backup(ArchiveOnly(store, v), 7, None, sleep=clocked(v)))
+    assert (store.root / "mapvault/7" / name).read_bytes() == b"fresh-archive"
+
+
 def test_live_map_upload_becomes_the_live_frame(tmp_path):
     """Live 06/12: a docked robot uploads /1 by itself after a map edit; its I-frame feeds on_frame (robot only)."""
     from mova_local import frames
