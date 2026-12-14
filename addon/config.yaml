@@ -1,5 +1,5 @@
 # Kept flat (one "key: value" per line, values quoted) so tests/test_addon_packaging.py can read it without a YAML library.
-name: "MOVA Local"
+name: "MOVA Local (fork)"
 version: "0.3.17"
 slug: "mova_local"
 description: "Local stand-in for the MOVA cloud: robot MQTT broker, uploads, real-time video hub and a setup page"
