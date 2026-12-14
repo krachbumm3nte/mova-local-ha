@@ -474,18 +474,49 @@ async def check_ha_mqtt(probe, timeout=10.0):
 # ---------------------------------------------------------------- entity ids (E13)
 
 async def check_entity_ids(owner, timeout=10.0):
+    """E13: the add-on publishes its entities under the ids sensor.<device_name>_state and so on. Home Assistant
+    gives each id to one entity only, so the add-on asks first who holds sensor.<device_name>_state. owner() is
+    None when that id is free or this add-on's own entity for this robot; else the holder, as {"entity_id",
+    "platform", "unique_id", "did"} (did: this robot's device id, None until the robot first connected) or a
+    platform name."""
     try:
         if owner is None:
             raise LookupError("no check function")
         holder = await asyncio.wait_for(owner(), timeout)
     except Exception as e:  # E13 fails closed: any error means "not proven free"
         return Result("entity_ids", False, "check_failed",
-                      "could not ask Home Assistant whether the entity ids are free", {"error": type(e).__name__})
+                      "could not ask Home Assistant whether this add-on's entity ids are free, so the add-on does "
+                      "not publish its entities yet", {"error": type(e).__name__})
     if holder is None:
-        return Result("entity_ids", True, "ok", "the entity ids are free", {})
-    holder = str(holder)[:80]
-    return Result("entity_ids", False, "held", f"the entity ids are held by the {holder} integration",
-                  {"holder": holder})
+        return Result("entity_ids", True, "ok", "the entity ids are free, or already this add-on's own entities for "
+                      "this robot: the add-on publishes its entities under them", {})
+    if not isinstance(holder, dict):
+        holder = {"platform": str(holder)}
+    entity = str(holder.get("entity_id") or "sensor.<device_name>_state")[:80]
+    platform = str(holder.get("platform") or "unknown")[:80]
+    uid = str(holder.get("unique_id") or "")[:80]
+    detail = {"holder": platform, "entity_id": entity, "unique_id": uid}
+    if platform == "mqtt" and uid.startswith(_ENTITY_UID_PREFIX) and not holder.get("did", True):
+        return Result("entity_ids", False, "robot_unknown",
+                      f"{entity} already exists as an entity of a mova-local add-on (unique id {uid}), but the robot "
+                      "has not connected to this add-on yet, so it cannot tell whether that entity is its own: the "
+                      "entity ids are tied to the robot's device id, which the add-on learns when the robot "
+                      "connects. After a reinstall or a move to another copy of the add-on this is expected: stop "
+                      "the other copy, wait for the robot to connect (check \"robot\") and run the checks again",
+                      detail)
+    if platform == "mqtt" and uid.startswith(_ENTITY_UID_PREFIX):
+        return Result("entity_ids", False, "held",
+                      f"{entity} belongs to a mova-local entity of another robot (unique id {uid}), not to this "
+                      "robot's: give each robot its own device_name, or remove the old entity in Home Assistant",
+                      detail)
+    return Result("entity_ids", False, "held",
+                  f"{entity} is held by the {platform} integration (unique id {uid or 'unknown'}), so this add-on "
+                  "does not publish its entities: Home Assistant gives each entity id to one entity only. Remove "
+                  f"that integration's entry for the robot (Settings, Devices and services), or set another "
+                  "device_name", detail)
+
+
+_ENTITY_UID_PREFIX = "mova_local_"  # discovery.BASE + "_": the unique ids this add-on gives its entities
 
 
 async def skipped_entity_ids():

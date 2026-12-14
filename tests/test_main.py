@@ -678,6 +678,24 @@ def test_mqtt_probe_and_entity_owner_without_ha(tls_files, tmp_path):
     run(go())
 
 
+@pytest.mark.parametrize("did, uid, held", [
+    (DID, f"mova_local_{DID}_state", None),  # this robot's own entity
+    (None, f"mova_local_{DID}_state", True),  # the robot has not connected yet: not proven ours
+    (DID, "other", True),
+])
+def test_entity_owner_names_the_holder(monkeypatch, did, uid, held):
+    async def call(url, token, msg):
+        assert msg == {"type": "config/entity_registry/get", "entity_id": "sensor.mova_v50_ultra_state"}
+        return {"success": True, "result": {"platform": "mqtt", "unique_id": uid}}
+    monkeypatch.setattr(entry.say, "ha_token", lambda: "t")
+    monkeypatch.setattr(entry.hass_ws, "call", call)
+    got = asyncio.run(entry.entity_owner(wcfg(device_name="MOVA V50 Ultra"), did)())
+    if held is None:
+        assert got is None
+    else:
+        assert got == {"entity_id": "sensor.mova_v50_ultra_state", "platform": "mqtt", "unique_id": uid, "did": did}
+
+
 def test_map_request_sends_6_1_even_docked_and_feeds_the_reply_frame(tls_files, tmp_path, monkeypatch,
                                                                     ingress_is_loopback):
     calls = []

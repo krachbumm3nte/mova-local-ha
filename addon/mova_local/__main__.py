@@ -316,17 +316,20 @@ def mqtt_probe(cfg):
 
 
 def entity_owner(cfg, did):
-    """preflight entity_owner (E13): None when sensor.<P>_state is free or ours, else the holding platform."""
+    """preflight entity_owner (E13): None when sensor.<P>_state is free or ours, else the holder as
+    {"entity_id", "platform", "unique_id", "did"} (did None: the robot has not connected yet)."""
     async def owner():
         token = say.ha_token()
         if token is None:
             raise LookupError("no Home Assistant token")
-        msg = await hass_ws.call(say.HA_WS, token, {"type": "config/entity_registry/get",
-                                                "entity_id": f"sensor.{slug(cfg.device_name)}_state"})
+        entity = f"sensor.{slug(cfg.device_name)}_state"
+        msg = await hass_ws.call(say.HA_WS, token, {"type": "config/entity_registry/get", "entity_id": entity})
         entry, error = msg.get("result"), msg.get("error")
         if msg.get("success") is True and isinstance(entry, dict):
-            ours = entry.get("platform") == "mqtt" and entry.get("unique_id") == f"{BASE}_{did}_state"
-            return None if ours else str(entry.get("platform") or "unknown")
+            if did and entry.get("platform") == "mqtt" and entry.get("unique_id") == f"{BASE}_{did}_state":
+                return None
+            return {"entity_id": entity, "platform": str(entry.get("platform") or "unknown"),
+                    "unique_id": str(entry.get("unique_id") or ""), "did": did or None}
         if msg.get("success") is False and isinstance(error, dict) and error.get("code") == "not_found":
             return None
         raise LookupError("no usable answer")

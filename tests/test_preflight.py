@@ -520,6 +520,21 @@ def test_entity_ids():
     assert run(pf.check_entity_ids(None)).outcome == "check_failed"
 
 
+def test_entity_ids_say_who_holds_the_id():
+    ent = "sensor.mova_v50_ultra_state"
+    r = run(pf.check_entity_ids(_owner({"entity_id": ent, "platform": "dreame_vacuum", "unique_id": "abc", "did": "7"})))
+    assert (r.ok, r.outcome) == (False, "held") and ent in r.message and "dreame_vacuum" in r.message
+    assert r.detail == {"holder": "dreame_vacuum", "entity_id": ent, "unique_id": "abc"}
+    # a mova-local entity while the robot has not connected yet (new install, empty /data): not "held"
+    r = run(pf.check_entity_ids(_owner({"entity_id": ent, "platform": "mqtt", "unique_id": "mova_local_7_state",
+                                        "did": None})))
+    assert (r.ok, r.outcome) == (False, "robot_unknown") and "has not connected" in r.message
+    # a mova-local entity of another robot
+    r = run(pf.check_entity_ids(_owner({"entity_id": ent, "platform": "mqtt", "unique_id": "mova_local_8_state",
+                                        "did": "7"})))
+    assert (r.ok, r.outcome) == (False, "held") and "another robot" in r.message
+
+
 # ---------------------------------------------------------------- video
 
 def _hub(connect_age=5.0, xp2p_age=10.0, frame=b"FLV\x01", self_test=True):

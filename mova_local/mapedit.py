@@ -108,6 +108,9 @@ JOURNAL = "map_edits.jsonl"
 NO_LIVE_FRAME = ("temporary map state unknown: no live map frame since the add-on started. A docked robot sends one "
                  "only after a map edit: make a small one (add and undo a no-go zone) or start a clean, then try again")
 NO_UPLOAD_KINDS = frozenset({"low_lying"})  # live 06/12: no /9 upload after these, see MapEdit._nudge
+# the page and the routes give this while no /9 has come in (a new install starts with none)
+NO_SAVED_MAPS = ("the robot has not sent its saved maps to this add-on yet (upload /9). It sends them when its "
+                 "map changes, for example at the end of a cleaning run; room cleaning and map edits need them")
 STALE_AFTER = 120.0  # inferred: the robot re-uploads /9 within seconds of an edit [observed for rename]
 MAX_NAME = 40  # inferred
 MAX_ITEMS = 50  # inferred: zones per list
@@ -738,7 +741,7 @@ class MapEdit:
             st = path.stat()
             data = path.read_bytes()
         except (AttributeError, OSError):
-            raise Refused(409, "no saved map list yet (upload /9)") from None
+            raise Refused(409, NO_SAVED_MAPS) from None
         return mapdata.saved_maps(data), data, (st.st_mtime_ns, st.st_size)
 
     @staticmethod

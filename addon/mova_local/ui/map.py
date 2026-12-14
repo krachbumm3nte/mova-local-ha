@@ -44,6 +44,7 @@ Wiring (slice W, __main__.py), one line in the provider list (edit = the mapedit
 from pathlib import Path
 
 from .. import entities, mapdata, mapimg
+from ..mapedit import NO_SAVED_MAPS
 
 _DIR = Path(__file__).parent
 _CSP = "default-src 'self'; object-src 'none'; base-uri 'none'"  # the page has no inline script or style
@@ -148,7 +149,7 @@ class MapPage:
                "maps": [{"map_id": m["map_id"], "name": m["name"] or f"Map {m['map_id']}", "selected": m["selected"]}
                         for m in (saved or {}).get("maps", ()) if m["map_id"] is not None]}
         if built is None:
-            out["reason"] = ("no saved map list yet (upload /9)" if saved is None else "no map is selected" if entry
+            out["reason"] = (NO_SAVED_MAPS if saved is None else "no map is selected" if entry
                              is None else "the selected map cannot be decoded")
             return 200, out, {}
         live = self._live_frame()

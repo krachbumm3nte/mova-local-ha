@@ -2,6 +2,12 @@
 
 Earlier versions, from 0.1.6 (public on 5 December 2026), are in the git history.
 
+## 0.3.18
+
+The entity id check on the setup page says what it checked and why it failed: which entity id it asked Home Assistant about, which integration holds it, and that entity's unique id. After a reinstall, or a move to another copy of the add-on, the existing entities belong to a mova-local add-on, but the new copy does not know the robot's device id until the robot connects. The check now says so ("robot_unknown") instead of reporting the ids as held by the mqtt integration.
+
+Until the robot has sent its saved maps, the map page and the map routes say that they are waiting for them and what makes the robot send them, instead of "no saved map list yet (upload /9)".
+
 ## 0.3.17
 
 The map page answers every button. The pressed button shows a spinner while it works, then a tick or a cross, and the section it belongs to says what happened (the robot's refusal text, if it refused). After a map edit the page waits for the robot to upload the changed map, then shows it, instead of asking you to press Reload. `GET /api/map` has a new `version` field for this.
