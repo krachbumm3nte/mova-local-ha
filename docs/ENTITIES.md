@@ -248,6 +248,7 @@ State = the current key; `options` fixed; attribute `value` = the raw integer. C
 | `cleaning_route` | Route | `quick`, `standard` [observed for this model]; values 4 and 1 (`tables.CleaningRoute`) | `CleanRoute` in 4.50; 2 and 3 read `standard` when the mode vacuums [Tasshack] | 4.50 `{"k":"CleanRoute","v":n}` | not `genius`, not `custom`, not `task_open`, value above 0 |
 | `mop_temperature` | Mop Temperature | `normal`, `warm` (0, 1) [Tasshack; the option list was empty in the dump] | 28.46 | 28.46 | not `genius`, not `custom`, mode ≠ `sweeping` |
 
+- `suction_level` keeps the Dreame integration's option keys, which differ from the MOVA app's names: `strong` (2) is the app's Turbo and `turbo` (3) the app's Max. The map page and the dashboard card show the app's names.
 - In the dump five of the six were `unavailable` because CleanGenius was on [observed]. The page relies on that: it then shows the vacuum attribute read-only with "managed by CleanGenius".
 - These rules are a subset of the integration's [Tasshack: types.py `PROPERTY_AVAILABILITY`]. Scheduled, shortcut, cruising and fast-mapping conditions are not ported.
 - After a write, re-read the property (§4.1). A robot code other than 0 is logged; the state shows what the robot reports.

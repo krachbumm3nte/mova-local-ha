@@ -77,7 +77,9 @@
 
   const MODES = [["sweeping", "Sweep"], ["mopping", "Mop"], ["sweeping_and_mopping", "Sweep and mop"],
     ["mopping_after_sweeping", "Mop after sweep"]];
-  const SUCTION = [["quiet", "Quiet"], ["standard", "Standard"], ["strong", "Strong"], ["turbo", "Max"]];
+  // Labels as the MOVA app and the add-on's map page name the levels 0..3; HA's option keys come from the Dreame
+  // integration and differ: `strong` is the app's Turbo, `turbo` the app's Max.
+  const SUCTION = [["quiet", "Quiet"], ["standard", "Standard"], ["strong", "Turbo"], ["turbo", "Max"]];
   const HUMIDITY = [["slightly_dry", "Dry"], ["moist", "Moist"], ["wet", "Wet"]];
   const GENIUS = [["off", "Off"], ["routine_cleaning", "Routine"], ["deep_cleaning", "Deep"]];
   const VSTATE = { cleaning: "Cleaning", docked: "Docked", returning: "Returning", paused: "Paused", idle: "Idle",
