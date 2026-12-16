@@ -16,7 +16,7 @@
 (() => {
   "use strict";
 
-  const VERSION = "0.2.0";
+  const VERSION = "0.2.1";
   const TAG = "mova-card";
   const DEFAULT_PREFIX = "mova_v50_ultra";
   if (customElements.get(TAG)) return;
@@ -1869,6 +1869,16 @@
   // ---------------------------------------------------------------------------------------------------------------
   // Style: flat surfaces, Home Assistant theme colours with fallbacks.
 
+  // Touch sizes: buttons at least 36px tall, sliders grabbed anywhere on a 32px strip. Used for narrow cards
+  // (phones) and for any coarse pointer (tablets).
+  const TOUCH = `
+  .btn.small { min-height: 36px; padding: 6px 14px; }
+  .seg-b, .tab { min-height: 36px; }
+  input[type="range"] { height: 32px; margin: 0; background: transparent; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--mc-surface2); }
+  input[type="range"]::-webkit-slider-thumb { margin-top: -8px; width: 22px; height: 22px; }
+  input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--mc-surface2); }`;
+
   const STYLE = `
 :host {
   display: block;
@@ -1911,7 +1921,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .controls { grid-area: controls; }
 .demo { grid-area: demo; }
 @container (max-width: 820px) {
-  .card { grid-template-columns: 1fr; grid-template-rows: none; grid-template-areas: "head" "station" "controls" "side" "demo"; }
+  .card { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "head" "station" "controls" "side" "demo"; }
 }
 
 /* header */
@@ -2109,6 +2119,9 @@ button { -webkit-tap-highlight-color: transparent; }
   .controls { grid-template-columns: auto minmax(0, 1fr); }
   .c-sliders { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; }
 }
+@container (max-width: 820px) {  /* one column of sections: the modes get a row of their own */
+  .controls { grid-template-columns: minmax(0, 1fr); }
+}
 .c-actions { display: flex; align-items: center; gap: 10px; }
 .start { display: flex; align-items: center; gap: 12px; min-width: 230px; padding: 10px 22px 10px 12px; border: none;
   border-radius: 16px; background: var(--mc-accent); color: var(--mc-on-accent); cursor: pointer; text-align: left; }
@@ -2170,6 +2183,60 @@ input[type="range"]:disabled { opacity: .5; cursor: default; }
 .df input[type="range"] { margin: 4px 0; }
 .hint { margin: 0; font-size: 12px; color: var(--mc-fg2); }
 .stats { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* phones in portrait (the card 600px wide or less): one column everywhere, rows that wrap instead of widening.
+   Last in the sheet so it wins over the rules above. */
+@container (max-width: 600px) {
+  .card { padding: 14px; gap: 14px; }
+  .word { font-size: 32px; }
+  .pct-wrap { font-size: 26px; }
+  .pct-wrap small { font-size: 15px; }
+  .st-body { padding: 10px; border-radius: 16px; }
+  .st-row { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .st-row > .win:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .win { min-height: 0; }
+  .dock { flex-wrap: wrap; row-gap: 6px; }
+  .dock-col { flex: 1 1 0; }
+  .dock-col.right { flex: 1 1 100%; margin-left: 52px; text-align: left; align-items: flex-start; }
+  .st-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); }
+  .st-actions .btn { justify-content: center; }
+  .side { min-height: 0; padding: 10px; }
+  .tabs { display: flex; align-self: stretch; }
+  .tab { flex: 1 1 0; min-width: 0; padding: 8px 4px; }
+  .tab-body { max-height: none; overflow: visible; }
+  .controls { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 12px; }
+  .c-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .start { grid-column: 1 / -1; min-width: 0; padding: 10px 14px 10px 10px; }
+  .ibtn { width: auto; height: 44px; border-radius: 14px; }
+  .c-sliders { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
+  .seg-row { flex-direction: column; align-items: stretch; gap: 4px; }
+  .seg { display: flex; }
+  .seg-b { flex: 1 1 auto; padding: 7px 8px; }
+  .h-top .seg { flex: 1 1 auto; }
+  .part { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name pct btn" "bar hrs btn"; gap: 4px 10px; }
+  .p-name { grid-area: name; }
+  .part .bar { grid-area: bar; }
+  .p-pct { grid-area: pct; }
+  .p-hrs { grid-area: hrs; }
+  .part > :last-child { grid-area: btn; }
+  .h-row { grid-template-columns: 22px minmax(0, 1fr) auto; grid-template-areas: "ic d n1" "ic m n2"; gap: 2px 10px; }
+  .h-row > .h-ic { grid-area: ic; }
+  .h-row > .h-d { grid-area: d; }
+  .h-row > .h-m { grid-area: m; }
+  .h-row > :nth-child(4) { grid-area: n1; }
+  .h-row > :nth-child(5) { grid-area: n2; }
+  .demo-grid { grid-template-columns: minmax(0, 1fr); }
+${TOUCH}
+}
+/* tablets and other touch screens wider than a phone */
+@media (pointer: coarse) {
+${TOUCH}
+}
+@container (max-width: 340px) {
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; }
+  .dock-col.right { margin-left: 0; }
+  .seg-b { font-size: 13px; padding: 6px 6px; }
+}
 `;
 
   customElements.define(TAG, MovaCard);

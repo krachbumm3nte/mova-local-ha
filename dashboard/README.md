@@ -8,15 +8,15 @@ It is one JavaScript file with no dependencies. It uses your Home Assistant them
 
 - The add-on with `discovery_set: all` (the default). The card reads the entities listed in [docs/ENTITIES.md](../docs/ENTITIES.md).
 - For the room outlines on the Rooms tab: add-on 0.3.17 or later, which publishes them in the map camera's `floor_plan` attribute. With an older add-on the plan shows each room as a box.
-- A desktop or tablet browser. The layout stacks into one column on narrow screens, but there is no phone version yet.
+- A browser or the Home Assistant app with container query support (iOS and iPadOS 16 or later, a current Android WebView or desktop browser). The card adapts to its own width, from a 280 px phone screen to a wide desktop: see [Layout on phones and tablets](#layout-on-phones-and-tablets).
 
 ## Install
 
 1. Copy `mova-card.js` to `/config/www/mova-card.js` on your Home Assistant. Use the File editor, Studio Code Server or Samba add-on. Create the `www` folder if it doesn't exist.
 2. Restart Home Assistant if you created the `www` folder just now; it is only picked up at start.
 3. Go to **Settings → Dashboards**, open the **⋮** menu and choose **Resources**. If you don't see Resources, turn on **Advanced mode** in your user profile first.
-4. Choose **Add resource**, enter the URL `/local/mova-card.js?v=0.2.0` and choose **JavaScript module**.
-5. Create a dashboard, or open an existing one. Add a view and set its type to **Panel (single card)**, so the card gets the whole width.
+4. Choose **Add resource**, enter the URL `/local/mova-card.js?v=0.2.1` and choose **JavaScript module**.
+5. Create a dashboard, or open an existing one. Add a view and set its type to **Panel (single card)**, so the card gets the whole width. On a phone any view type works: the card fills the screen width there.
 6. Add a card, choose **Manual** and paste:
 
    ```yaml
@@ -28,7 +28,7 @@ It is one JavaScript file with no dependencies. It uses your Home Assistant them
 
 ### Updating
 
-Copy the new `mova-card.js` over the old one. Then change the `?v=` number in the resource URL (for example to `?v=0.2.1`), so browsers load the new file instead of their cached copy.
+Copy the new `mova-card.js` over the old one. Then change the `?v=` number in the resource URL (for example to `?v=0.2.2`), so browsers load the new file instead of their cached copy.
 
 ## Options
 
@@ -53,7 +53,7 @@ Open **Demo controls** at the bottom of the card to set each part by hand: a sce
 
 **Update load** changes a sensor ten times a second and counts updates, DOM writes and list rebuilds. While it runs, the rebuild counter should not move.
 
-`demo.html` takes these URL parameters: `?scenario=cleaning`, `?lowwater=1`, `?controls=1`, `?dark=1`, `?width=1024`, `?tab=rooms`, `?plan=boxes` (or `none`), `?rotation=90`, `?hide=8,9`. Add `?selftest=1` to run a short check of the update path. It prints its result under the card.
+`demo.html` takes these URL parameters: `?scenario=cleaning`, `?lowwater=1`, `?controls=1`, `?dark=1`, `?width=1024`, `?tab=rooms`, `?plan=boxes` (or `none`), `?rotation=90`, `?hide=8,9`. Add `?selftest=1` to run a short check of the update path. It prints its result under the card. Add `?layout=1` to check that every tab fits the window, idle and while cleaning: it lists anything that sticks out of the card, text cut off or spilling out of a button, sideways scrolling, and buttons smaller than 32 px. Open it in your browser's device mode, or in a narrow window, to check a phone size.
 
 ## What the card shows
 
@@ -94,6 +94,17 @@ A large mirror near the floor looks like an opening to the robot's laser sensor.
 - The floor plan is drawn once per map (room ids, names, outlines and the dock). A position update writes one CSS transform on the robot marker, and a CSS transition moves it smoothly. Selection and progress only switch classes.
 - The only animation is the robot marker's move (off with "reduce motion"). There are no blur or backdrop filters, and no background timers outside demo mode.
 
-## Adding a phone layout later
+## Layout on phones and tablets
 
-The card is made of independent widgets: `Header`, `Station`, `Side` (tabs) and `Controls`. Each one builds its own elements and registers its own bindings. The arrangement is a single CSS grid (`grid-template-areas` in `.card`). A phone layout can rearrange the same widgets with a container query and add a bottom tab bar, without changing them.
+The card follows its own width (CSS container queries), not the screen's, so it also fits a narrow column on a desktop dashboard.
+
+| Card width | Layout |
+|---|---|
+| over 820 px | Two columns: status and station on the left, the tabs on the right, the controls below. |
+| 601 to 820 px (tablet portrait, phone landscape) | One column. The controls put Start with its buttons, the modes and the sliders on rows of their own. |
+| 600 px or less (phone portrait) | One column with less padding. Two station tiles per row, Start across the full width with Stop, Home and Locate below it, mode buttons across the full width, one slider per row, tabs across the full width, and consumables and history on two lines each. The tabs show their whole content without an inner scroll bar. |
+| 340 px or less (small phones, folded screens) | As above, with the tabs in two rows. |
+
+On touch screens (phones and tablets) buttons are at least 36 px tall and the sliders react on a 32 px strip. With a mouse the desktop sizes stay as they were.
+
+The widgets (`Header`, `Station`, `Side`, `Controls`) are unchanged for this: only the stylesheet rearranges them.

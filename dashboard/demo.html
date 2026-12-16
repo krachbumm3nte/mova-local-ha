@@ -13,6 +13,8 @@
   .bar strong { margin-right: auto; }
   #frame { margin: 0 auto; }
   #result { white-space: pre-wrap; font-size: 12px; }
+  /* Home Assistant leaves about 8px beside a card on a phone */
+  @media (max-width: 600px) { body { padding: 8px; } .bar { gap: 8px; } }
 </style>
 </head>
 <body>
@@ -21,7 +23,7 @@
   <button id="theme" type="button">Dark / light</button>
   <label>Width
     <select id="width">
-      <option value="">Window</option><option>1600</option><option>1280</option><option>1024</option><option>760</option>
+      <option value="">Window</option><option>1600</option><option>1280</option><option>1024</option><option>760</option><option>430</option><option>393</option><option>360</option><option>320</option>
     </select>
   </label>
 </div>
@@ -42,6 +44,57 @@
   if (params.get("lowwater")) card._demo.set(card._demo.E.lowWater, "low_water");
   if (params.get("controls")) card.shadowRoot.querySelector("details.demo").open = true;
   if (params.get("plan")) card._demo.setPlan(params.get("plan"));
+
+  // ?layout: for every tab, idle and cleaning, lists what does not fit the card at this window width: elements
+  // past the card's edges, boxes whose content is cut off or scrolls sideways, and the page scrolling sideways.
+  // Also tap targets under 32 px. The result lands in #result as "LAYOUT {...}".
+  if (params.has("layout")) (async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const root = card.shadowRoot;
+    const name = (n) => n.tagName.toLowerCase() + (n.classList.length ? "." + [...n.classList].join(".") : "")
+      + (n.textContent ? " '" + n.textContent.trim().slice(0, 24) + "'" : "");
+    const visible = (n) => n.getClientRects().length > 0 && getComputedStyle(n).visibility !== "hidden";
+    function check(label) {
+      const box = root.querySelector(".card").getBoundingClientRect(), bad = [], small = [];
+      const flagged = new Set();
+      for (const n of root.querySelectorAll(".card *")) {
+        if (!visible(n) || n.closest("dialog, .demo") || [...flagged].some((f) => f.contains(n))) continue;
+        const r = n.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        if (r.right > box.right + 1 || r.left < box.left - 1) {
+          bad.push(label + ": " + name(n) + " sticks out " + Math.round(Math.max(r.right - box.right, box.left - r.left)) + "px");
+          flagged.add(n);
+        } else if (n.scrollWidth > n.clientWidth + 1 && !(n instanceof SVGElement)
+                   && (getComputedStyle(n).overflowX !== "visible" || n.matches("button"))) {
+          bad.push(label + ": " + name(n) + " content " + n.scrollWidth + "px in " + n.clientWidth + "px");
+          flagged.add(n);
+        }
+        if (n.matches("button, [role=button], input[type=range]") && !n.closest(".plan")
+            && (r.height < 32 || r.width < 32)) small.push(label + ": " + name(n) + " " + Math.round(r.width) + "x" + Math.round(r.height));
+      }
+      if (document.documentElement.scrollWidth > innerWidth + 1) bad.push(label + ": page scrolls sideways");
+      return { bad, small };
+    }
+    const out = { width: innerWidth, bad: [], small: [] };
+    const tabs = () => [...root.querySelectorAll(".tab")];
+    for (const phase of ["idle", "cleaning"]) {
+      if (phase === "cleaning") {
+        root.querySelector(".start").click();
+        await sleep(1500);
+      }
+      for (const t of tabs()) {
+        t.click();
+        await sleep(300);
+        const c = check(phase + "/" + t.textContent);
+        out.bad.push(...c.bad);
+        out.small.push(...c.small);
+      }
+    }
+    out.small = [...new Set(out.small.map((s) => s.replace(/^[^/]+\//, "")))];
+    out.pass = out.bad.length === 0;
+    document.getElementById("result").textContent = "LAYOUT " + JSON.stringify(out);
+    if (parent !== window) parent.postMessage({ layout: out }, "*");  // a test page with device-sized frames
+  })();
 
   // ?selftest: checks the update path without a browser driver; the result lands in #result.
   if (params.has("selftest")) (async () => {
