@@ -1075,14 +1075,26 @@ function edited(col, id) {
   return e && id in e ? e[id] : undefined;
 }
 
-// Whether a column can be saved now, and why not.
+// Whether a column can be saved now, and why not (shown under its Save button). Only the Save button waits: the
+// cells stay editable, so changes can be made before the reason is cleared. The rooms routes (order, cleaning,
+// floor) work on the robot's live map and answer 409 "no map yet" without one; names, types and hiding work on
+// the saved map, which every row here comes from.
 function colBlocked(col) {
   const info = S.rooms;
   if (col.kind === "read") return "not editable";
-  if (col.group === "room") return S.map && S.map.map ? "" : "no map";
-  if (!info || !info.map) return "per-room settings need the live map";
+  if (col.key === "name" || col.key === "type" || col.key === "shown") return "";
+  if (!info) return "Settings not readable";
+  if (!info.map) return "Needs the live map";
   if (col.group === "clean" && info.customized_cleaning === false) return "Customised cleaning is off";
   return "";
+}
+
+// Cells that cannot take a value: a hidden room has no place in the cleaning order (the route refuses it), and a
+// hidden room the robot keeps no cleaning settings for has none to change.
+function cellLocked(col, r) {
+  if (!r.hidden) return false;
+  if (col.key === "order") return true;
+  return col.group === "clean" && S.rooms && S.rooms.map && cellValue(col, r) === "";
 }
 
 // A select's options: the known ones, "?" when the robot holds nothing, "value n" for a value without a name.
@@ -1122,8 +1134,10 @@ function roomCell(col, r) {
   c.setAttribute("aria-label", label);
   c.dataset.col = col.key;
   c.dataset.room = String(r.id);
-  const hiddenRoom = r.hidden && (col.key === "order" || col.group !== "room");
-  if (colBlocked(col) || hiddenRoom) c.disabled = true;
+  if (cellLocked(col, r)) {
+    c.disabled = true;
+    td.title = col.key === "order" ? "A hidden room is not in the cleaning order" : "The robot keeps no settings for this hidden room";
+  }
   td.append(c);
   if (col.key === "wetness") td.append(el("span", "hint", val === "" ? "" : " " + wetZone(Number(val))));
   if (e !== undefined) {
@@ -1164,8 +1178,8 @@ function renderRoomHead() {
       const b = button(n ? "Save (" + n + ")" : "Save", "col-save", {col: col.key},
         "Save the " + col.head + " column" + (n ? ", " + n + " changed" : ""));
       b.disabled = !n || !!blocked;
-      if (blocked) b.title = blocked;
       td.append(b);
+      if (blocked) td.append(el("div", "hint", blocked));
     }
     saves.append(td);
   }
@@ -1176,7 +1190,7 @@ function renderRooms() {
   const body = $("rooms-body"), info = S.rooms;
   const notes = [];
   if (!info) notes.push("Per-room settings are not available: " + S.roomsWhy);
-  else if (!info.map) notes.push("Per-room settings need the live map: none yet.");
+  else if (!info.map) notes.push("The robot has not sent its live map since the add-on started, so the order, cleaning and floor values are not known (?) and those columns cannot be saved yet. Press Read the room settings from the robot.");
   else if (info.customized_cleaning === false) notes.push("Customised cleaning is off: the cleaning columns cannot be saved. Turn on the Customized Cleaning switch in Home Assistant.");
   if (info && info.pending && info.pending.length) notes.push("Waiting for the robot to confirm: " + info.pending.join(", ") + ".");
   $("rooms-note").textContent = notes.join(" ");
@@ -1192,6 +1206,21 @@ function renderRooms() {
     body.append(tr);
   }
   renderRoomHead();
+}
+
+// Asks the robot for a live map frame (docked too), which carries the room settings, order and floors, then reads
+// the table again.
+async function doReadRooms() {
+  const before = S.map ? S.map.live_frame_id : null;
+  const res = await post("api/map/request", {});
+  if (ok(res)) {
+    for (let i = 0; i < 10; i++) {
+      await new Promise(r => setTimeout(r, 1000));
+      const m = await get("api/map");
+      if (m.status === 200 && m.data && m.data.live_frame_id !== null && m.data.live_frame_id !== before) break;
+    }
+  }
+  await after(res, "The robot sent its live map: room settings read.");
 }
 
 // A changed cell: remember the new value (or forget it when it is the robot's again), mark the cell and recount the
@@ -1989,7 +2018,7 @@ const CLICKS = {
   "thresholds-send": doSendThresholds, "curtains-send": doSendCurtains, "low-send": doSendLowLying,
   "carpets-send": doSendCarpets, "furn-send": doSendFurniture, "furn-discard": doFurnDiscard,
   "wall-minus": () => doWallStep(-100), "wall-plus": () => doWallStep(100), "wall-send": doSendWall, "wall-reset": doResetWalls,
-  "sc-reload": doTasksReload, "sc-create": doShortcutCreate, "sc-delete": doShortcutDelete,
+  "rooms-read": doReadRooms, "sc-reload": doTasksReload, "sc-create": doShortcutCreate, "sc-delete": doShortcutDelete,
   "cruise-reload": doTasksReload, "cruise-create": doCruiseCreate, "cruise-clear": doCruiseClear,
   "dnd-reload": doTasksReload, "dnd-add": doDndAdd, "mf-read": doMultiFloorRead, "map-select": doSelectMap, "mf-on": doMultiFloorOn,
   "mf-off": doMultiFloorOff,
@@ -2082,6 +2111,7 @@ function wire() {
     if (b && ROW_ACTIONS[b.dataset.act]) run(ROW_ACTIONS[b.dataset.act], b, b);
   });
   for (const [id, fn] of Object.entries(INPUTS)) $(id).addEventListener("change", fn);
+  $("rooms-table").addEventListener("input", onRoomCell);  // the Save counts follow typing, not only leaving a cell
   for (const [ev, fn] of Object.entries(POINTER)) $("overlay").addEventListener(ev, fn);
 }
 

@@ -115,3 +115,5 @@ caption { text-align: left; color: var(--muted); }
 .swatch.robot-item { border: 2px dashed var(--furn); opacity: .6; }
 .swatch.picked { border: 3px dashed var(--focus); }
 .swatch.fp-wall { height: 0; border: 1px solid var(--muted); }
+#rooms-table thead td .hint { font-size: .8rem; white-space: normal; max-width: 7rem; line-height: 1.2; margin-top: .2rem; }
+#rooms-table thead tr:last-child td { vertical-align: top; }

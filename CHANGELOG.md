@@ -2,6 +2,10 @@
 
 Earlier versions, from 0.1.6 (public on 5 December 2026), are in the git history.
 
+## 0.3.23
+
+The Rooms table no longer locks its cells. Until the robot sends a live map frame (after an add-on start it often has not), the add-on does not know the order, cleaning and floor values, and version 0.3.21 disabled all of those cells. Every cell can now be changed at any time. Only the Save buttons wait, and each says why under it ("Needs the live map", "Customised cleaning is off"). The new button **Read the room settings from the robot** asks the robot for its live map, docked too. Changes made before it stay in place. The Order column now waits for the live map as well, as its route always did. Still locked: Mop water and Mop effect (their meaning is not known), Order of a hidden room, and the cleaning cells of a hidden room the robot keeps no settings for. A column's Save count now follows typing, not only leaving the cell.
+
 ## 0.3.22
 
 The robot's device in Home Assistant now links to the add-on's own page (its **Visit** link). At start the add-on asks the Supervisor for its slug, which differs for an install from a fork, and publishes `homeassistant://app/<slug>` as the device's `configuration_url`. The setup page opens the map editor when Home Assistant's add-on panel is opened at `/app/<slug>/map`: the panel passes that path to the page, which asks for it once.
