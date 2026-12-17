@@ -205,12 +205,10 @@ async function post(path, body) {
 // ---------------------------------------------------------------- state and small helpers
 
 const SUCTION = ["Quiet", "Standard", "Turbo", "Max"];
-const WATER = {1: "Low", 2: "Medium", 3: "High"};
 const WETNESS = [[5, "Low"], [16, "Medium"], [27, "High"]];  // rooms.WATER: level to raw wetness
 const MATERIAL = {0: "None", 1: "Wood", 2: "Tile"};
 const MODES = [[0, "Vacuum"], [1, "Mop"], [2, "Vacuum and mop"]];
 const CLEAN_TYPES = [[0, "Vacuum"], [1, "Mop"], [2, "Vacuum and mop"], [3, "Mop after vacuum"]];
-const NUMBERS = (n, name) => Array.from({length: n}, (v, i) => [i, name + " " + i]);  // [unpinned] value names
 const CARPET_TYPES = {5: "long pile", 6: "short pile", 7: "other"};
 const CLEANSET_FROM = {0: "Detected carpet", 1: "Added carpet", 2: "Room carpet"};
 const CLEANSET_TYPES = [[1, "Avoid"], [2, "Lift the mop"], [3, "Remove the mop"], [6, "Ignore"], [7, "Cross"]];
@@ -223,7 +221,7 @@ const S = {map: null, edits: null, editsWhy: "", vault: null, vaultWhy: "", room
            shortcuts: null, shortcutsWhy: "", scTasks: {}, cruise: null, cruiseWhy: "", dnd: null, dndWhy: "",
            mf: null, drag: null, splitLine: null, busy: false,
            outcome: null, actBtn: null, actSec: null, lastPost: null, verBefore: null, waitN: 0, pick: null,
-           allowUnknown: false};
+           allowUnknown: false, roomEdits: {}};
 const BUSY_AFTER = 150;  // ms before a running action shows its spinner (local-only actions never flicker)
 const FLASH_MS = 2500;  // how long a pressed button shows the result
 const WAIT_STEP = 3000;  // polling for the robot's new map after an edit
@@ -1028,74 +1026,190 @@ function renderDnd() {
   });
 }
 
+// ---- the Rooms table: one room per row, one setting per column, one value per cell. Each editable column has one
+// Save button that sends every changed room of that column in one robot write (the batch forms of the routes).
+
+const ROUTES = [[1, "Standard"], [2, "Intensive"], [3, "Deep"], [4, "Quick"]];  // docs/EXTRAS.md route names
+const PASSES = [[1, "1"], [2, "2"], [3, "3"]];
+const MOP_TEMPS = [[0, "Normal"], [1, "Warm"]];
+const DIRECTIONS = [[0, "Horizontal"], [90, "Vertical"]];
+// kind: text | select | check | number | read (shown, never sent: what the value means is not known yet)
+const COLS = [
+  {key: "name", head: "Name", group: "room", kind: "text"},
+  {key: "type", head: "Type", group: "room", kind: "select"},
+  {key: "shown", head: "Shown", group: "room", kind: "check"},
+  {key: "order", head: "Order", group: "room", kind: "number", min: 1, max: 99},
+  {key: "suction", head: "Suction", group: "clean", kind: "select", options: SUCTION.map((t, i) => [i, t])},
+  {key: "wetness", head: "Water (1-32)", group: "clean", kind: "number", min: 1, max: 32},
+  {key: "times", head: "Passes", group: "clean", kind: "select", options: PASSES},
+  {key: "mode", head: "Mode", group: "clean", kind: "select", options: MODES},
+  {key: "route", head: "Route", group: "clean", kind: "select", options: ROUTES},
+  {key: "mop_temp", head: "Mop temperature", group: "clean", kind: "select", options: MOP_TEMPS},
+  {key: "mop_water", head: "Mop water", group: "clean", kind: "read"},
+  {key: "mop_effect", head: "Mop effect", group: "clean", kind: "read"},
+  {key: "material", head: "Floor", group: "floor", kind: "select", options: Object.entries(MATERIAL)},
+  {key: "direction", head: "Wood direction", group: "floor", kind: "select", options: DIRECTIONS},
+];
+const GROUP_HEADS = [["room", "General"], ["clean", "Cleaning (needs Customised cleaning)"], ["floor", "Floor"]];
+
+function wetZone(v) { return v <= 5 ? "slightly dry" : v >= 27 ? "wet" : "moist"; }
+
+function cellId(col, id) { return "rc-" + col.key + "-" + id; }
+
+function roomLive(id) {
+  return (S.rooms && S.rooms.rooms ? S.rooms.rooms : []).find(x => x.id === id) || {};
+}
+
+// The robot's value of one cell as the control holds it ("" = unknown; a checkbox: true/false).
+const FROM_MAP = {name: r => r.name, type: r => r.type, shown: r => !r.hidden};  // else from api/rooms
+const LIVE_KEY = {wetness: "water"};  // api/rooms gives the raw wetness as "water"
+
+function cellValue(col, r) {
+  const raw = col.key in FROM_MAP ? FROM_MAP[col.key](r) : roomLive(r.id)[LIVE_KEY[col.key] || col.key];
+  if (col.kind === "check") return !!raw;
+  return raw === null || raw === undefined ? "" : String(raw);
+}
+
+function edited(col, id) {
+  const e = S.roomEdits[col.key];
+  return e && id in e ? e[id] : undefined;
+}
+
+// Whether a column can be saved now, and why not.
+function colBlocked(col) {
+  const info = S.rooms;
+  if (col.kind === "read") return "not editable";
+  if (col.group === "room") return S.map && S.map.map ? "" : "no map";
+  if (!info || !info.map) return "per-room settings need the live map";
+  if (col.group === "clean" && info.customized_cleaning === false) return "Customised cleaning is off";
+  return "";
+}
+
+// A select's options: the known ones, "?" when the robot holds nothing, "value n" for a value without a name.
+function withRaw(options, value) {
+  const out = options.map(([v, t]) => [String(v), t]);
+  if (value === "") out.unshift(["", "?"]);
+  else if (!out.some(([v]) => v === value)) out.push([value, "value " + value]);
+  return out;
+}
+
+function roomCell(col, r) {
+  const td = el("td"), now = cellValue(col, r), e = edited(col, r.id), val = e === undefined ? now : e;
+  const label = col.head + " of " + r.name, id = cellId(col, r.id);
+  let c;
+  if (col.kind === "read") {
+    td.append(el("span", null, now === "" ? "–" : now));
+    return td;
+  } else if (col.kind === "text") {
+    c = el("input");
+    c.type = "text";
+    c.maxLength = 40;
+    c.value = val;
+  } else if (col.kind === "check") {
+    c = checkbox(id, label, val);
+  } else if (col.kind === "number") {
+    c = el("input");
+    c.type = "number";
+    c.min = String(col.min);
+    c.max = String(col.max);
+    c.step = "1";
+    c.value = val;
+  } else {
+    const opts = col.key === "type" ? (S.map && S.map.room_types ? Object.entries(S.map.room_types) : []) : col.options;
+    c = select(id, label, withRaw(opts, now), val);
+  }
+  c.id = id;
+  c.setAttribute("aria-label", label);
+  c.dataset.col = col.key;
+  c.dataset.room = String(r.id);
+  const hiddenRoom = r.hidden && (col.key === "order" || col.group !== "room");
+  if (colBlocked(col) || hiddenRoom) c.disabled = true;
+  td.append(c);
+  if (col.key === "wetness") td.append(el("span", "hint", val === "" ? "" : " " + wetZone(Number(val))));
+  if (e !== undefined) {
+    td.classList.add("changed");
+    td.title = "Changed, not saved yet";
+  }
+  return td;
+}
+
+function changedCount(col) {
+  return Object.keys(S.roomEdits[col.key] || {}).length;
+}
+
+function renderRoomHead() {
+  const head = $("rooms-head");
+  head.replaceChildren();
+  const groups = el("tr"), names = el("tr"), saves = el("tr");
+  const corner = el("th", null, "Room");
+  corner.rowSpan = 2;
+  corner.scope = "col";
+  groups.append(corner);
+  for (const [g, text] of GROUP_HEADS) {
+    const th = el("th", "group", text);
+    th.colSpan = COLS.filter(c => c.group === g).length;
+    th.scope = "colgroup";
+    groups.append(th);
+  }
+  for (const col of COLS) {
+    const th = el("th", null, col.head);
+    th.scope = "col";
+    names.append(th);
+  }
+  saves.append(el("td", "hint", "Save a column:"));
+  for (const col of COLS) {
+    const td = el("td");
+    if (col.kind !== "read") {
+      const n = changedCount(col), blocked = colBlocked(col);
+      const b = button(n ? "Save (" + n + ")" : "Save", "col-save", {col: col.key},
+        "Save the " + col.head + " column" + (n ? ", " + n + " changed" : ""));
+      b.disabled = !n || !!blocked;
+      if (blocked) b.title = blocked;
+      td.append(b);
+    }
+    saves.append(td);
+  }
+  head.append(groups, names, saves);
+}
+
 function renderRooms() {
   const body = $("rooms-body"), info = S.rooms;
-  body.replaceChildren();
   const notes = [];
   if (!info) notes.push("Per-room settings are not available: " + S.roomsWhy);
   else if (!info.map) notes.push("Per-room settings need the live map: none yet.");
-  else if (info.customized_cleaning === false) notes.push("Customised cleaning is off: cleaning settings cannot be saved.");
+  else if (info.customized_cleaning === false) notes.push("Customised cleaning is off: the cleaning columns cannot be saved. Turn on the Customized Cleaning switch in Home Assistant.");
   if (info && info.pending && info.pending.length) notes.push("Waiting for the robot to confirm: " + info.pending.join(", ") + ".");
   $("rooms-note").textContent = notes.join(" ");
-  const types = S.map && S.map.room_types ? Object.entries(S.map.room_types) : [];
-  const live = info && info.rooms ? info.rooms : [];
+  const known = new Set(rooms().map(r => r.id));
+  for (const k of Object.keys(S.roomEdits)) {  // edits of rooms that are gone are dropped
+    for (const id of Object.keys(S.roomEdits[k])) if (!known.has(Number(id))) delete S.roomEdits[k][id];
+  }
+  body.replaceChildren();
   for (const r of rooms()) {
-    const set = live.find(x => x.id === r.id) || {}, tr = el("tr"), name = r.name;
-    tr.append(el("th", null, name + " (" + r.id + ")"));
-    tr.lastChild.scope = "row";
-    let td = el("td"), row = el("div", "row");
-    const input = el("input");
-    input.id = "rn-" + r.id;
-    input.type = "text";
-    input.maxLength = 40;
-    input.setAttribute("aria-label", "New name for " + name);
-    row.append(input, button("Rename", "rename-room", {room: r.id}, "Rename " + name));
-    td.append(row);
-    tr.append(td);
-    td = el("td");
-    row = el("div", "row");
-    row.append(select("rt-" + r.id, "Room type of " + name, [["", "?"], ...types], r.type || ""),
-      button("Set type", "room-type", {room: r.id}, "Set the type of " + name));
-    td.append(row);
-    tr.append(td);
-    td = el("td");
-    td.append(el("span", null, r.hidden ? "Hidden " : "Shown "),
-      button(r.hidden ? "Show" : "Hide", "room-hidden", {room: r.id, hidden: !r.hidden}, (r.hidden ? "Show " : "Hide ") + name));
-    tr.append(td);
-    td = el("td");
-    if (!r.hidden && info && info.map) {
-      td.append(el("span", null, set.order ? "#" + set.order + " " : "not set "),
-        button("Up", "room-order", {room: r.id, step: -1}, "Clean " + name + " earlier"),
-        button("Down", "room-order", {room: r.id, step: 1}, "Clean " + name + " later"));
-    }
-    tr.append(td);
-    td = el("td");
-    if (info && info.map) {
-      row = el("div", "row");
-      row.append(select("su-" + r.id, "Suction for " + name, [["", "?"], ...SUCTION.map((t, i) => [i, t])], set.suction),
-        select("wa-" + r.id, "Water for " + name, [["", "?"], ...Object.entries(WATER)], set.water_level),
-        select("ti-" + r.id, "Passes for " + name, [["", "?"], [1, "1 pass"], [2, "2 passes"], [3, "3 passes"]], set.times),
-        button("Save", "room-settings", {room: r.id}, "Save cleaning settings of " + name));
-      const more = el("div", "row");
-      more.append(select("mo-" + r.id, "Mode for " + name, [["", "mode ?"], ...MODES], set.mode),
-        select("ro-" + r.id, "Route for " + name, [["", "route ?"], ...NUMBERS(16, "route")], set.route),
-        select("mw-" + r.id, "Mop water for " + name, [["", "mop water ?"], ...NUMBERS(16, "mop water")], set.mop_water),
-        select("me-" + r.id, "Mop effect for " + name, [["", "mop effect ?"], ...NUMBERS(4, "mop effect")], set.mop_effect),
-        select("mt-" + r.id, "Mop temperature for " + name, [["", "mop temp ?"], [0, "Normal"], [1, "Warm"]], set.mop_temp));
-      td.append(row, more);
-    }
-    tr.append(td);
-    td = el("td");
-    if (info && info.map) {
-      row = el("div", "row");
-      row.append(select("fm-" + r.id, "Floor of " + name, [["", "?"], ...Object.entries(MATERIAL)], set.material),
-        select("fd-" + r.id, "Wood direction of " + name, [[0, "Horizontal"], [90, "Vertical"]], set.direction),
-        button("Save", "room-floor", {room: r.id}, "Save floor of " + name));
-      td.append(row);
-    }
-    tr.append(td);
+    const tr = el("tr"), th = el("th", null, r.name + " (" + r.id + ")");
+    th.scope = "row";
+    tr.append(th, ...COLS.map(col => roomCell(col, r)));
     body.append(tr);
   }
+  renderRoomHead();
+}
+
+// A changed cell: remember the new value (or forget it when it is the robot's again), mark the cell and recount the
+// Save buttons. Never sends, and never redraws the body, so the focus stays where the keyboard put it.
+function onRoomCell(e) {
+  const c = e.target, col = COLS.find(x => x.key === c.dataset.col);
+  if (!col) return;
+  const r = rooms().find(x => x.id === Number(c.dataset.room));
+  if (!r) return;
+  const v = col.kind === "check" ? c.checked : c.value, edits = S.roomEdits[col.key] = S.roomEdits[col.key] || {};
+  if (v === cellValue(col, r)) delete edits[r.id];
+  else edits[r.id] = v;
+  const td = c.closest("td"), on = r.id in edits;
+  td.classList.toggle("changed", on);
+  td.title = on ? "Changed, not saved yet" : "";
+  const hint = td.querySelector(".hint");
+  if (hint) hint.textContent = v === "" ? "" : " " + wetZone(Number(v));
+  renderRoomHead();
 }
 
 function renderMaps() {
@@ -1523,36 +1637,11 @@ async function doSendFurniture() {
   await after(res, note + "Furniture sent.");
 }
 
-// ---- floors of several rooms
-
-async function doFloorsAll() {
-  const live = S.rooms && S.rooms.rooms ? S.rooms.rooms : [], items = [];
-  for (const r of rooms()) {
-    if (!$("fm-" + r.id)) continue;
-    const set = live.find(x => x.id === r.id) || {}, material = int("fm-" + r.id), direction = int("fd-" + r.id);
-    if (material === null) continue;
-    if (material === set.material && (material !== 1 || direction === set.direction)) continue;
-    items.push(material === 1 ? {room: r.id, material, direction} : {room: r.id, material});
-  }
-  if (!items.length) {
-    refuse("No floor was changed.");
-    return;
-  }
-  const res = await post("api/rooms/floor", {rooms: items});
-  await after(res, "Floors sent (" + items.length + " rooms).");
-}
-
 async function doRenameRoom(b) {
   const id = Number(b.dataset.room);
   const input = document.getElementById(b.dataset.input || "rn-" + id);
   const res = await post("api/mapedit/room/rename", {map_id: S.map.map_id, room: id, name: input ? input.value : ""});
   await after(res, "Room renamed.");
-}
-
-async function doRoomType(b) {
-  const id = Number(b.dataset.room);
-  const res = await post("api/mapedit/room/type", {map_id: S.map.map_id, room: id, type: int("rt-" + id)});
-  await after(res, "Room type sent.");
 }
 
 async function doRoomHidden(b) {
@@ -1561,37 +1650,61 @@ async function doRoomHidden(b) {
   await after(res, "Room visibility sent.");
 }
 
-async function doRoomOrder(b) {
-  const id = Number(b.dataset.room), step = Number(b.dataset.step);
-  const order = (S.rooms.order || []).slice();
-  if (!order.includes(id)) order.push(id);
-  const i = order.indexOf(id), j = i + step;
-  if (j < 0 || j >= order.length) {
-    say("Already there.");
+// One Save of the Rooms table: every changed room of that column in one write.
+async function doSaveColumn(b) {
+  const col = COLS.find(c => c.key === b.dataset.col), edits = col ? S.roomEdits[col.key] || {} : {};
+  const ids = rooms().map(r => r.id).filter(id => id in edits);
+  if (!col || !ids.length) {
+    refuse("Nothing changed in this column.");
     return;
   }
-  [order[i], order[j]] = [order[j], order[i]];
-  const res = await post("api/rooms/order", {order});
-  await after(res, "Cleaning order sent.");
-}
-
-async function doRoomSettings(b) {
-  const id = Number(b.dataset.room), body = {room: id};
-  for (const [key, prefix] of [["suction", "su-"], ["water", "wa-"], ["times", "ti-"], ["mode", "mo-"], ["route", "ro-"],
-                               ["mop_water", "mw-"], ["mop_effect", "me-"], ["mop_temp", "mt-"]]) {
-    const v = int(prefix + id);
-    if (v !== null) body[key] = v;
+  const name = id => (rooms().find(r => r.id === id) || {}).name;
+  const done = col.head + " saved for " + ids.length + (ids.length === 1 ? " room." : " rooms.");
+  let res;
+  if (col.key === "name") {
+    res = await post("api/mapedit/room/rename", {map_id: S.map.map_id, rooms: ids.map(id => ({room: id, name: edits[id]}))});
+  } else if (col.key === "type") {
+    res = await post("api/mapedit/room/type", {map_id: S.map.map_id, rooms: ids.map(id => ({room: id, type: Number(edits[id])}))});
+  } else if (col.key === "shown") {
+    const hidden = rooms().filter(r => (r.id in edits ? !edits[r.id] : r.hidden)).map(r => r.id);
+    res = await post("api/mapedit/room/hidden", {map_id: S.map.map_id, hidden_rooms: hidden});
+  } else if (col.key === "order") {
+    // visible rooms by position; on a tie the room given that number now goes first; no number: after the others
+    const pos = r => {
+      const v = r.id in edits ? edits[r.id] : cellValue(col, r);
+      return v === "" ? Infinity : Number(v);
+    };
+    const order = rooms().filter(r => !r.hidden).map((r, i) => [pos(r), r.id in edits ? 0 : 1, i, r.id])
+      .sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]).map(x => x[3]);
+    res = await post("api/rooms/order", {order});
+  } else if (col.group === "clean") {
+    const items = ids.map(id => ({room: id, [col.key]: Number(edits[id])}));
+    if (items.some(i => !Number.isInteger(i[col.key]) || (col.key === "wetness" && (i.wetness < 1 || i.wetness > 32)))) {
+      refuse("Water takes a whole number from 1 to 32.");
+      return;
+    }
+    res = await post("api/rooms/settings", {rooms: items});
+  } else {
+    // floor: the material (sent with the wood direction the table shows) or the wood direction alone
+    const pick = (key, id) => S.roomEdits[key] && id in S.roomEdits[key] ? S.roomEdits[key][id] : roomLive(id)[key];
+    const material = id => Number(pick("material", id));
+    const direction = id => {
+      const d = pick("direction", id);
+      return d === undefined || d === null || d === "" ? 0 : Number(d);
+    };
+    const notWood = ids.filter(id => material(id) !== 1);
+    if (col.key === "direction" && notWood.length) {
+      refuse("Wood direction is only for wood floors: set Floor to Wood first (" + notWood.map(name).join(", ") + ").");
+      return;
+    }
+    const items = ids.map(id => material(id) === 1 ? {room: id, material: 1, direction: direction(id)} : {room: id, material: material(id)});
+    res = await post("api/rooms/floor", {rooms: items});
+    if (ok(res) && col.key === "material" && S.roomEdits.direction) {
+      for (const id of ids) delete S.roomEdits.direction[id];  // sent with the material
+    }
   }
-  const res = await post("api/rooms/settings", body);
-  await after(res, "Cleaning settings sent.");
-}
-
-async function doRoomFloor(b) {
-  const id = Number(b.dataset.room), material = int("fm-" + id);
-  const body = {room: id, material};
-  if (material === 1) body.direction = int("fd-" + id);
-  const res = await post("api/rooms/floor", body);
-  await after(res, "Floor sent.");
+  if (ok(res)) delete S.roomEdits[col.key];
+  await after(res, done);
 }
 
 async function doSelectMap() {
@@ -1876,7 +1989,7 @@ const CLICKS = {
   "thresholds-send": doSendThresholds, "curtains-send": doSendCurtains, "low-send": doSendLowLying,
   "carpets-send": doSendCarpets, "furn-send": doSendFurniture, "furn-discard": doFurnDiscard,
   "wall-minus": () => doWallStep(-100), "wall-plus": () => doWallStep(100), "wall-send": doSendWall, "wall-reset": doResetWalls,
-  "floors-send": doFloorsAll, "sc-reload": doTasksReload, "sc-create": doShortcutCreate, "sc-delete": doShortcutDelete,
+  "sc-reload": doTasksReload, "sc-create": doShortcutCreate, "sc-delete": doShortcutDelete,
   "cruise-reload": doTasksReload, "cruise-create": doCruiseCreate, "cruise-clear": doCruiseClear,
   "dnd-reload": doTasksReload, "dnd-add": doDndAdd, "mf-read": doMultiFloorRead, "map-select": doSelectMap, "mf-on": doMultiFloorOn,
   "mf-off": doMultiFloorOff,
@@ -1885,8 +1998,7 @@ const CLICKS = {
   "x-restore": doRestore, "x-mapping": doMapping,
 };
 const ROW_ACTIONS = {
-  "rename-room": doRenameRoom, "room-type": doRoomType, "room-hidden": doRoomHidden, "room-order": doRoomOrder,
-  "room-settings": doRoomSettings, "room-floor": doRoomFloor, "remove-zone": doRemoveZone,
+  "rename-room": doRenameRoom, "room-hidden": doRoomHidden, "col-save": doSaveColumn, "remove-zone": doRemoveZone,
   "carpet-remove": doCarpetRemove, "carpet-drop": doCarpetDrop, "carpet-cleanset": doCarpetCleanset,
   "furn-nudge": doFurnNudge, "furn-rotate": doFurnRotate, "furn-remove": doFurnRemove,
   "sc-tasks": doShortcutTasks, "sc-run": doShortcutRun, "sc-rename": doShortcutRename, "sc-pin": doShortcutPin, "sc-edit": doShortcutEdit,
@@ -1897,7 +2009,7 @@ const ROW_ACTIONS = {
 const INPUTS = {
   "draw-mode": onMode, "x-merge-a": renderHints, "x-split-room": renderHints, "x-temp-action": renderHints,
   "sc-delete-id": renderShortcutHint, "wall-pick": onWallPick, "wall-pos": renderOverlay,
-  "show-robot": renderOverlay, "furn-unknown": onUnknown,
+  "show-robot": renderOverlay, "furn-unknown": onUnknown, "rooms-table": onRoomCell,
 };
 const POINTER = {
   "pointerdown": onDown, "pointermove": onMove, "pointerup": onUp, "pointercancel": onCancel,

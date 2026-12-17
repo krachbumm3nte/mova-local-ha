@@ -2,6 +2,14 @@
 
 Earlier versions, from 0.1.6 (public on 5 December 2026), are in the git history.
 
+## 0.3.21
+
+The Rooms table on the map page has one room per row and one setting per column, with one value in each cell: name, type, shown, order, suction, water, passes, mode, route, mop temperature, mop water, mop effect, floor and wood direction. The table is as wide as it needs to be and scrolls sideways, with the room names kept in view. Each column has one Save button that sends every changed room of that column in one write; a changed cell is marked until it is saved. The per-row buttons and "Save every changed floor in one edit" are gone.
+
+The lists now offer only the values the robot is known to take. Water was three presets (5, 16, 27), and a room set in between by the app showed "?": it is now the robot's own wetness, 1 to 32, with its zone (up to 5 slightly dry, 6 to 26 moist, 27 and more wet). Route offered 16 numbers and now offers the four named routes (Standard, Intensive, Deep, Quick). Mop water (16 numbers) and mop effect (4 numbers) are parts of a packed value whose meaning is not known: they are shown as the robot reports them and are no longer editable. A value the robot holds that has no name is shown as "value n", not "?".
+
+`POST /api/rooms/settings` takes `{"rooms": [{"room", ...fields}]}` for several rooms in one write. The map edit routes take several rooms too: `room/rename` and `room/type` with `{"map_id", "rooms": [{"room", "name"|"type"}]}`, and `room/hidden` with `{"map_id", "hidden_rooms": [ids]}`, the whole list of hidden rooms.
+
 ## 0.3.20
 
 Map backups no longer time out on an install without `device_ip`. A backup waits for the archive the robot uploads, and the add-on used to look at uploads only from the `device_ip` address. With the option empty, as on a new install or another copy of the add-on (the setup page's value lives in that copy's own data), every backup ended in "no new archive within 60 s", and so every destructive map edit was refused. The address of the robot's MQTT connection now stands in for `device_ip`. The add-on log says once when an upload is not used because it did not come from the robot. A vault that has no copy of the robot's recovery list yet watches the names in the newest stored one.

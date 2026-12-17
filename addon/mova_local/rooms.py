@@ -15,7 +15,8 @@ Routes (peer class "ha"; bodies are JSON objects, unknown keys refused with 400)
                                     `extra` = payload values after the first four (mode, mopping...), raw [unpinned].
     POST /api/rooms/settings       {"room": id, at least one of: "suction" 0..3, "water" 1..3 (level) or "wetness"
                                     1..32 (raw, not both), "times" 1..3, "mode" 0 vacuum | 1 mop | 2 both,
-                                    "route" 0..15, "mop_water" 0..15, "mop_effect" 0..3, "mop_temp" 0..1}.
+                                    "route" 0..15, "mop_water" 0..15, "mop_effect" 0..3, "mop_temp" 0..1},
+                                    or {"rooms": [such objects, distinct rooms]} for several rooms in one write.
                                     Sends {"customeClean": [[id, suction, water, times, mode, packed, mop_temp], ...]}
                                     with EVERY room that has settings, as the app (map.md CustomCleanPage); the other
                                     rooms keep their values. packed = route | mop_water << 4 | mop_effect << 8; a part
@@ -199,28 +200,43 @@ class Rooms:
     # ---- builders: (key, kind, payload, inverse) or Refused ----
 
     def _settings(self, ctx, m, body):
-        _keys(body, {"room"}, SETTINGS)
-        if len(body) < 2 or not all(_int(body[k], SETTINGS[k][0]) for k in SETTINGS if k in body) or \
-                {"water", "wetness"} <= set(body):
-            raise Refused(400, "at least one of suction 0..3, water 1..3 or wetness 1..32, times 1..3, mode 0..2, "
-                               "route 0..15, mop_water 0..15, mop_effect 0..3, mop_temp 0..1")
-        room = _room(m, body)
+        """One room ({"room", fields}) or several ({"rooms": [{"room", fields}, ...]}): one customeClean payload."""
+        if "rooms" in body:
+            _keys(body, {"rooms"})
+            many = body["rooms"]
+            if not isinstance(many, list) or not many or not all(
+                    isinstance(r, dict) and type(r.get("room")) is int for r in many) or \
+                    len({r["room"] for r in many}) != len(many):
+                raise Refused(400, "rooms must be a non-empty list of objects with distinct rooms")
+        else:
+            many = [body]
+        for item in many:
+            _keys(item, {"room"}, SETTINGS)
+            if len(item) < 2 or not all(_int(item[k], SETTINGS[k][0]) for k in SETTINGS if k in item) or \
+                    {"water", "wetness"} <= set(item):
+                raise Refused(400, "at least one of suction 0..3, water 1..3 or wetness 1..32, times 1..3, "
+                                   "mode 0..2, route 0..15, mop_water 0..15, mop_effect 0..3, mop_temp 0..1")
+        targets = [_room(m, item)["id"] for item in many]
         if ctx.value(*CUSTOMISED_CLEANING) not in (1, True):
             raise Refused(409, "customised cleaning (4.26) is off")
         before = self._current(m, "customeClean", "customeClean")
         rows = {row[0]: row for row in (before or {}).get("customeClean", [])}
-        if any(not r["hidden"] and r["id"] not in rows for r in m["rooms"].values()) or room["id"] not in rows:
+        if any(not r["hidden"] and r["id"] not in rows for r in m["rooms"].values()) or \
+                any(t not in rows for t in targets):
             raise Refused(409, "a room has no settings in the map yet")
         if any(len(row) < 4 or not all(type(v) is int for v in row[:4]) for row in rows.values()):
             raise Refused(409, "room settings not readable")
-        new = list(rows[room["id"]])
-        for k in SETTINGS.keys() & body.keys():
-            _, i, shift, width = SETTINGS[k]
-            if len(new) <= i or type(new[i]) is not int:
-                raise Refused(409, f"the robot keeps no settings value {i} for this room")
-            v = WATER[body[k]] if k == "water" else body[k]
-            new[i] = v if width is None else new[i] & ~(((1 << width) - 1) << shift) | v << shift
-        payload = {"customeClean": [new if row[0] == room["id"] else row for row in before["customeClean"]]}
+        changed = {}
+        for room_id, item in zip(targets, many):
+            new = list(rows[room_id])
+            for k in SETTINGS.keys() & item.keys():
+                _, i, shift, width = SETTINGS[k]
+                if len(new) <= i or type(new[i]) is not int:
+                    raise Refused(409, f"the robot keeps no settings value {i} for room {room_id}")
+                v = WATER[item[k]] if k == "water" else item[k]
+                new[i] = v if width is None else new[i] & ~(((1 << width) - 1) << shift) | v << shift
+            changed[room_id] = new
+        payload = {"customeClean": [changed.get(row[0], row) for row in before["customeClean"]]}
         return _one("customeClean", "customeClean", payload, before)
 
     def _send_order(self, m, ids):

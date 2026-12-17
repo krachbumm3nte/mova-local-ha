@@ -17,6 +17,9 @@ Class R routes (peer class "ha"; POST bodies are JSON objects, unknown keys refu
     POST /api/mapedit/room/type     {"map_id", "room", "type"}     nsr, the app's form: every typed or named room as
                                     read, the changed one {type, next free index [inferred]} [T types.py:3911-3917]
     POST /api/mapedit/room/hidden   {"map_id", "room", "hidden"}   delsr (whole sorted list) [T device.py:7623-7653]
+                                    Several rooms in one edit (the map page's column saves): rename and type
+                                    take {"map_id", "rooms": [{"room", "name"|"type"}, ...]} (one nsr), hidden
+                                    takes {"map_id", "hidden_rooms": [ids]} (the whole delsr list).
     POST /api/mapedit/zones         {"map_id", "walls"?, "no_go"?, "no_mop"?}: vw with every key of the saved vw
                                     echoed (cliff, addcpt, nocpt, unknown ones), the named lists replaced
     POST /api/mapedit/thresholds    {"map_id", "passable"?, "impassable"?, "ramps"?}: vws vwsl/npthrsd/ramp, ≤20
@@ -234,10 +237,18 @@ def _with_map(inverse, map_id):
 
 
 def rename_room(model, map_id, room, name):
-    r = _room(model, room)
-    new = {"name": base64.b64encode(_text(name).encode()).decode(), "type": 0, "index": 0,
-           **({"roomID": r["unique_id"]} if r["unique_id"] else {})}
-    return {"nsr": {str(room): new}, "mapid": map_id}, _with_map(mapdata.inverse(model, "nsr", [room]), map_id)
+    return rename_rooms(model, map_id, [(room, name)])
+
+
+def rename_rooms(model, map_id, changes):
+    """changes: [(room, name)], distinct rooms: one nsr holding every renamed room."""
+    nsr = {}
+    for room, name in changes:
+        r = _room(model, room)
+        nsr[str(room)] = {"name": base64.b64encode(_text(name).encode()).decode(), "type": 0, "index": 0,
+                          **({"roomID": r["unique_id"]} if r["unique_id"] else {})}
+    ids = [room for room, _ in changes]
+    return {"nsr": nsr, "mapid": map_id}, _with_map(mapdata.inverse(model, "nsr", ids), map_id)
 
 
 def _type_index(model, room, room_type):
@@ -251,13 +262,21 @@ def _type_index(model, room, room_type):
 
 
 def set_room_type(model, map_id, room, room_type):
-    """The app's form (map.md EditMapView): every typed or named room as read, the changed one with its new type."""
-    r = _room(model, room)
-    _need(type(room_type) is int and room_type in ROOM_TYPES, "unknown room type")
+    return set_room_types(model, map_id, [(room, room_type)])
+
+
+def set_room_types(model, map_id, changes):
+    """The app's form (map.md EditMapView): every typed or named room as read, the changed ones with their new
+    types. changes: [(room, type)], distinct rooms; each index counts the changes before it."""
     now = (mapdata.inverse(model, "nsr") or {"nsr": {}})["nsr"]
     rooms = {k: v for k, v in now.items() if v.get("type") not in (None, 0) or "name" in v}
-    rooms[str(room)] = {"type": room_type, "index": _type_index(model, room, room_type),
-                        **({"roomID": r["unique_id"]} if r["unique_id"] else {})}
+    work = {"rooms": {k: dict(v) for k, v in model["rooms"].items()}}
+    for room, room_type in changes:
+        r = _room(model, room)
+        _need(type(room_type) is int and room_type in ROOM_TYPES, "unknown room type")
+        index = _type_index(work, room, room_type)
+        work["rooms"][str(room)].update(type=room_type, index=index)
+        rooms[str(room)] = {"type": room_type, "index": index, **({"roomID": r["unique_id"]} if r["unique_id"] else {})}
     inverse = mapdata.inverse(model, "nsr", [int(k) for k in rooms])
     return {"nsr": dict(sorted(rooms.items(), key=lambda kv: int(kv[0]))), "mapid": map_id}, _with_map(inverse, map_id)
 
@@ -266,8 +285,23 @@ def set_room_hidden(model, map_id, room, hidden):
     _room(model, room)
     _need(type(hidden) is bool, "hidden must be true or false")
     now = set(model["hidden"] or ())
-    new = sorted(now | {room} if hidden else now - {room})
-    return {"delsr": new, "mapid": map_id}, _with_map(mapdata.inverse(model, "delsr"), map_id)
+    return set_hidden_rooms(model, map_id, sorted(now | {room} if hidden else now - {room}))
+
+
+def set_hidden_rooms(model, map_id, rooms):
+    """The whole delsr list: exactly these rooms hidden."""
+    _need(isinstance(rooms, list) and len(set(map(str, rooms))) == len(rooms), "hidden_rooms must list each room once")
+    for room in rooms:
+        _room(model, room)
+    return {"delsr": sorted(rooms), "mapid": map_id}, _with_map(mapdata.inverse(model, "delsr"), map_id)
+
+
+def _changes(items, field):
+    """[(room, value)] from a batch body's "rooms": [{"room", field}], each room once."""
+    _need(isinstance(items, list) and 1 <= len(items) <= 255 and all(
+        isinstance(i, dict) and set(i) == {"room", field} for i in items), f'rooms must be a list of {{"room", "{field}"}}')
+    _need(len(set(str(i["room"]) for i in items)) == len(items), "rooms must list each room once")
+    return [(i["room"], i[field]) for i in items]
 
 
 def _box(v):
@@ -830,15 +864,24 @@ class MapEdit:
             log.warning("map refresh write failed: %s", type(e).__name__)
 
     async def _rename_room(self, ctx, body):
+        if "rooms" in body:  # several rooms, one nsr write
+            return await self._tail_edit(ctx, body, ("rooms",), lambda m: rename_rooms(
+                m, body["map_id"], _changes(body["rooms"], "name")), "rename_rooms")
         return await self._tail_edit(ctx, body, ("room", "name"), lambda m: rename_room(
             m, body["map_id"], body["room"], body["name"]), "rename_room")
 
     async def _room_type(self, ctx, body):
+        if "rooms" in body:
+            return await self._tail_edit(ctx, body, ("rooms",), lambda m: set_room_types(
+                m, body["map_id"], _changes(body["rooms"], "type")), "set_room_types")
         return await self._tail_edit(ctx, body, ("room", "type"), lambda m: set_room_type(
             m, body["map_id"], body["room"], body["type"]), "set_room_type")
 
     async def _room_hidden(self, ctx, body):
         _need(not entities.task_open(ctx.cache), "not while a task is open", 409)  # [T device.py:7633-7634]
+        if "hidden_rooms" in body:  # the whole list of hidden rooms
+            return await self._tail_edit(ctx, body, ("hidden_rooms",), lambda m: set_hidden_rooms(
+                m, body["map_id"], body["hidden_rooms"]), "set_hidden_rooms")
         return await self._tail_edit(ctx, body, ("room", "hidden"), lambda m: set_room_hidden(
             m, body["map_id"], body["room"], body["hidden"]), "hide_room" if body.get("hidden") else "show_room")
 

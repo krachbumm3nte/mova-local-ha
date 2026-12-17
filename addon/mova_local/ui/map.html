@@ -170,21 +170,22 @@
   </div>
 </section>
 
-<section aria-labelledby="h-rooms">
+<section aria-labelledby="h-rooms" class="wide">
   <h2 id="h-rooms">Rooms</h2>
   <p id="rooms-note" class="note"></p>
+  <p class="hint">One room per row, one setting per column. Change any cells, then press the Save button under a
+    column name: it sends every changed room of that column in one write. A changed cell is marked with *.</p>
   <div class="scroll">
     <table id="rooms-table">
       <caption>Rooms of the selected map</caption>
-      <thead><tr><th scope="col">Room</th><th scope="col">Name</th><th scope="col">Type</th>
-        <th scope="col">Shown</th><th scope="col">Order</th><th scope="col">Cleaning</th><th scope="col">Floor</th></tr>
-      </thead>
+      <thead id="rooms-head"></thead>
       <tbody id="rooms-body"></tbody>
     </table>
   </div>
-  <div class="row">
-    <button type="button" id="floors-send">Save every changed floor in one edit</button>
-  </div>
+  <p class="hint">Water is the robot's wetness, 1 to 32: up to 5 slightly dry, 6 to 26 moist, 27 and more wet (the
+    app's three presets are 5, 16 and 27). Mop water and Mop effect are shown as the robot reports them and cannot be
+    changed here, because what their values mean is not known yet. The cleaning columns need Customised cleaning on,
+    and CleanGenius overrides them while it is on.</p>
 </section>
 
 <section aria-labelledby="h-maps">

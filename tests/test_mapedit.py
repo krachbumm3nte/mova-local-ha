@@ -169,6 +169,49 @@ def test_hide_and_show_room(tmp_path):
     assert e.edits()[-1]["inverse"] == {"delsr": [], "mapid": 7}
 
 
+def test_several_rooms_renamed_in_one_edit(tmp_path):
+    e = Env(tmp_path)
+    status, body, _ = e.post("/api/mapedit/room/rename", {"map_id": 7, "rooms": [
+        {"room": 2, "name": "Hall"}, {"room": 1, "name": "Studio"}]})
+    assert status == 200, body
+    (call,) = e.ctx.robot_calls()
+    assert edit_value(call) == {"nsr": {"2": {"name": b64("Hall"), "type": 0, "index": 0},
+                                        "1": {"name": b64("Studio"), "type": 0, "index": 0, "roomID": 11}}, "mapid": 7}
+    (rec,) = e.edits()
+    assert rec["kind"] == "rename_rooms"
+    assert rec["inverse"]["nsr"] == {"1": {"name": b64("Atelier"), "type": 0, "index": 0, "roomID": 11},
+                                     "2": {"type": 4, "index": 0}}
+
+
+def test_several_room_types_in_one_edit_count_each_other(tmp_path):
+    e = Env(tmp_path)
+    assert e.post("/api/mapedit/room/type", {"map_id": 7, "rooms": [{"room": 1, "type": 2}, {"room": 2, "type": 2}]})[0] == 200
+    assert edit_value(e.ctx.robot_calls()[-1]) == {"nsr": {"1": {"type": 2, "index": 0, "roomID": 11},
+                                                           "2": {"type": 2, "index": 1}, "3": {"type": 4, "index": 1}},
+                                                   "mapid": 7}
+
+
+def test_hidden_rooms_as_a_whole_list(tmp_path):
+    e = Env(tmp_path)
+    assert e.post("/api/mapedit/room/hidden", {"map_id": 7, "hidden_rooms": [3, 1]})[0] == 200
+    assert edit_value(e.ctx.robot_calls()[-1]) == {"delsr": [1, 3], "mapid": 7}
+    assert e.edits()[-1]["kind"] == "set_hidden_rooms" and e.edits()[-1]["inverse"] == {"delsr": [], "mapid": 7}
+
+
+@pytest.mark.parametrize("path, body", [
+    ("rename", {"map_id": 7, "rooms": []}), ("rename", {"map_id": 7, "rooms": [{"room": 1, "name": "A"}] * 2}),
+    ("rename", {"map_id": 7, "rooms": [{"room": 1}]}), ("rename", {"map_id": 7, "rooms": [{"room": 9, "name": "A"}]}),
+    ("rename", {"map_id": 7, "rooms": [{"room": 1, "name": "A"}], "room": 1}),
+    ("type", {"map_id": 7, "rooms": [{"room": 1, "type": 999}]}), ("type", {"map_id": 7, "rooms": "1"}),
+    ("hidden", {"map_id": 7, "hidden_rooms": [1, 1]}), ("hidden", {"map_id": 7, "hidden_rooms": [9]}),
+    ("hidden", {"map_id": 7, "hidden_rooms": "1"}),
+])
+def test_several_rooms_bad_bodies(tmp_path, path, body):
+    e = Env(tmp_path)
+    status, _, _ = e.post("/api/mapedit/room/" + path, body)
+    assert status in (400, 404) and e.ctx.robot_calls() == []
+
+
 def test_zones_always_send_the_full_set(tmp_path):
     e = Env(tmp_path)
     assert e.post("/api/mapedit/zones", {"map_id": 7, "no_go": [[10, 20, 30, 40], [-5, -5, 5, 5]]})[0] == 200

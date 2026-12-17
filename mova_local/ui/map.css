@@ -53,6 +53,15 @@ li.unsent { font-weight: 600; }
 input[type="number"] { width: 7rem; }
 fieldset { border: 1px solid var(--line); border-radius: 8px; }
 .scroll { overflow-x: auto; }
+section.wide { max-width: none; }
+#rooms-table th, #rooms-table td { white-space: nowrap; vertical-align: middle; }
+#rooms-table tbody th, #rooms-table thead tr:first-child th:first-child, #rooms-table thead tr:last-child td:first-child {
+  position: sticky; left: 0; z-index: 1; background: var(--bg); border-right: 1px solid var(--line); }
+#rooms-table th.group { text-align: center; border-left: 1px solid var(--line); }
+#rooms-table input[type="number"] { width: 4.5rem; }
+#rooms-table input[type="text"] { width: 11rem; }
+#rooms-table td.changed { outline: 2px solid var(--focus); outline-offset: -2px; }
+#rooms-table td.changed::after { content: " *"; font-weight: bold; }
 table { border-collapse: collapse; }
 th, td { border-bottom: 1px solid var(--line); padding: .3rem .5rem; text-align: left; vertical-align: top; }
 td .row { margin: 0; }

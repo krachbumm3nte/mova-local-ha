@@ -104,6 +104,37 @@ def test_second_edit_on_a_stale_model_keeps_the_first(prov, tmp_path):
     assert ctx.sent()["customeClean"][2] == [3, 1, 27, 1, 1, 0]
 
 
+def test_several_rooms_in_one_write(prov, tmp_path):
+    """A column of the map page's table: one customeClean payload with every change, one journal line."""
+    ctx = FakeCtx()
+    status, body, _ = do(prov, ctx, "/api/rooms/settings",
+                         {"rooms": [{"room": 1, "suction": 3}, {"room": 3, "suction": 3, "wetness": 5}]})
+    assert status == 200 and body["ok"] and len(ctx.calls) == 1
+    assert ctx.sent() == {"customeClean": [[1, 3, 16, 1, 2, 33], ROWS[1], [3, 3, 5, 1, 1, 0]]}
+    (line,) = journal(tmp_path)
+    assert line["inverse"] == {"customeClean": ROWS}  # one undo puts both rooms back
+
+
+@pytest.mark.parametrize("body", [
+    {"rooms": []}, {"rooms": {}}, {"rooms": [{"room": 1, "suction": 1}, {"room": 1, "times": 2}]},
+    {"rooms": [{"room": 1, "suction": 1}], "room": 2}, {"rooms": [{"room": 1}]}, {"rooms": [{"suction": 1}]},
+    {"rooms": [{"room": 1, "suction": 1}, {"room": 2, "suction": 9}]}, {"rooms": [1, 2]},
+])
+def test_several_rooms_bad_bodies(prov, body):
+    ctx = FakeCtx()
+    status, _, _ = do(prov, ctx, "/api/rooms/settings", body)
+    assert status == 400 and not ctx.calls
+
+
+def test_several_rooms_unknown_room_or_customised_cleaning_off(prov):
+    ctx = FakeCtx()
+    status, _, _ = do(prov, ctx, "/api/rooms/settings", {"rooms": [{"room": 1, "suction": 1}, {"room": 9, "suction": 1}]})
+    assert status == 404 and not ctx.calls
+    ctx = FakeCtx(custom=0)
+    status, _, _ = do(prov, ctx, "/api/rooms/settings", {"rooms": [{"room": 1, "suction": 1}]})
+    assert status == 409 and not ctx.calls
+
+
 @pytest.mark.parametrize("custom", [0, None, False])
 def test_refused_when_customised_cleaning_is_off(prov, tmp_path, custom):
     ctx = FakeCtx(custom=custom)
