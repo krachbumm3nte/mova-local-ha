@@ -16,7 +16,7 @@
 (() => {
   "use strict";
 
-  const VERSION = "0.2.1";
+  const VERSION = "0.2.2";
   const TAG = "mova-card";
   const DEFAULT_PREFIX = "mova_v50_ultra";
   if (customElements.get(TAG)) return;
@@ -159,6 +159,8 @@
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     alert: '<path d="M12 4 21.5 20h-19z"/><path d="M12 10v4.5"/><path d="M12 17.3v.2"/>',
     wrench: '<path d="M14.5 4.5a4.5 4.5 0 0 0-4.3 5.8L4 16.5 7.5 20l6.2-6.2a4.5 4.5 0 0 0 5.8-4.3l-2.6 2.6-2.8-.6-.6-2.8z"/>',
+    cog: '<circle cx="12" cy="12" r="3"/><path d="M10.3 3h3.4l.5 2.4 1.7 1 2.3-.8 1.7 2.9-1.8 1.6v2l1.8 1.6-1.7 2.9-2.3-.8-1.7 1-.5 2.4h-3.4l-.5-2.4-1.7-1-2.3.8-1.7-2.9 1.8-1.6v-2L3.9 8.5l1.7-2.9 2.3.8 1.7-1z"/>',
+    map: '<path d="M3.5 6.5 9 4l6 2.5L20.5 4v13.5L15 20l-6-2.5-5.5 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>',
   };
   function icon(name) {
     const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -171,6 +173,35 @@
     s.setAttribute("aria-hidden", "true");
     s.innerHTML = ICONS[name] || "";
     return s;
+  }
+
+  // Links out of the card. The robot's device page comes from the entity registry; the map editor is the add-on's own
+  // panel, which the add-on publishes as the device's configuration_url (homeassistant://app/<slug>: a fork has its
+  // own slug). Without it, an add-on panel in the sidebar whose slug ends in mova_local is used.
+  const PANEL_URL = /^homeassistant:\/\/(?:app|hassio\/ingress)\/([a-z0-9_]+)\/?$/;
+  function devicePath(h, vac) {
+    const e = h && h.entities && h.entities[vac];
+    return e && e.device_id ? `/config/devices/device/${encodeURIComponent(e.device_id)}` : null;
+  }
+  function mapPath(h, vac) {
+    if (!h) return null;
+    const e = h.entities && h.entities[vac];
+    const dev = e && e.device_id && h.devices ? h.devices[e.device_id] : null;
+    const m = dev && typeof dev.configuration_url === "string" ? PANEL_URL.exec(dev.configuration_url) : null;
+    let slug = m ? m[1] : null;
+    if (!slug) {
+      const p = Object.values(h.panels || {}).find((x) => x && x.config
+        && /^(?:[a-z0-9]+_)?mova_local$/.test(String(x.config.addon || x.config.ingress || "")));
+      slug = p ? String(p.config.addon || p.config.ingress) : null;
+    }
+    if (!slug) return null;
+    // current Home Assistant: the app panel hands "/map" to the add-on's page, which opens the map editor
+    const app = Object.values(h.panels || {}).some((x) => x && x.component_name === "app");
+    return app ? `/app/${slug}/map` : `/hassio/ingress/${slug}`;
+  }
+  function navigate(path) {
+    history.pushState(null, "", path);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
 
   // Watches entity ids and runs only the bindings whose entities changed.
@@ -339,6 +370,28 @@
 
     ctx.bind([E.vac], (h) => text(model, at(h, E.vac, "friendly_name") || "Robot vacuum"));
 
+    // the two links: hrefs follow the registries (looked at when the vacuum's state changes, and on each click)
+    function link(name, label, find, missing) {
+      const a = el("a", { class: "ilink", href: "#", "aria-label": label, title: label }, icon(name));
+      a.addEventListener("click", (ev) => {
+        if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;  // new tab: the browser's
+        ev.preventDefault();
+        const path = ctx.demo ? null : find(ctx.hass(), E.vac);
+        if (path) navigate(path);
+        else ctx.toast(ctx.demo ? `Demo mode: this opens ${label.toLowerCase()}.` : missing);
+      });
+      return a;
+    }
+    const cog = link("cog", "The robot's device page", devicePath,
+      `${E.vac} has no device in Home Assistant's registry.`);
+    const mapLink = link("map", "The map editor", mapPath,
+      "The map editor's address is not known yet: update and restart the MOVA Local add-on.");
+    ctx.bind([E.vac], (h) => {
+      if (ctx.demo) return;
+      attr(cog, "href", devicePath(h, E.vac) || "#");  // "#": still a link for the keyboard; the click says why
+      attr(mapLink, "href", mapPath(h, E.vac) || "#");
+    });
+
     ctx.bind([E.vac], (h) => {
       const s = h.states[E.vac];
       const vs = s ? s.state : null;
@@ -394,7 +447,8 @@
     });
 
     return el("header", { class: "head" },
-      el("div", { class: "model" }, model, ctx.demo ? el("span", { class: "badge", text: "Demo" }) : null),
+      el("div", { class: "model" }, model, ctx.demo ? el("span", { class: "badge", text: "Demo" }) : null,
+        el("span", { class: "links" }, cog, mapLink)),
       el("div", { class: "title" }, word, el("span", { class: "pct-wrap" }, pct, el("small", { text: "%" })), bat),
       sub, alert);
   }
@@ -1851,6 +1905,7 @@
         onSelection: (fn) => listeners.push(fn),
         selChanged: () => { for (const fn of listeners) fn(); },
         confirm: (opts) => this._dialog.ask(opts),
+        toast: (msg) => this._toast(msg),
         onTab: (fn) => tabListeners.push(fn),
         tabChanged: (k) => { for (const fn of tabListeners) fn(k); },
       };
@@ -1875,6 +1930,7 @@
   // (phones) and for any coarse pointer (tablets).
   const TOUCH = `
   .btn.small { min-height: 36px; padding: 6px 14px; }
+  .ilink { width: 40px; height: 40px; }
   .seg-b, .tab { min-height: 36px; }
   input[type="range"] { height: 32px; margin: 0; background: transparent; }
   input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--mc-surface2); }
@@ -1931,6 +1987,12 @@ button { -webkit-tap-highlight-color: transparent; }
   text-transform: uppercase; color: var(--mc-fg2); }
 .badge { padding: 2px 8px; border-radius: 999px; background: var(--mc-accent); color: var(--mc-on-accent);
   letter-spacing: .04em; font-size: 11px; }
+.links { margin-left: auto; display: flex; gap: 4px; }
+.ilink { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+  border-radius: 8px; color: var(--mc-fg2); cursor: pointer; }
+.ilink:hover { background: var(--mc-surface2); color: var(--mc-fg); }
+.ilink:focus-visible { outline: 2px solid var(--mc-accent); outline-offset: 1px; }
+.ilink svg { width: 20px; height: 20px; }
 .title { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-top: 4px; }
 .word { font-size: 40px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
 .word.err { color: var(--mc-bad); }

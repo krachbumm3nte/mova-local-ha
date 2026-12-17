@@ -2,6 +2,12 @@
 
 Earlier versions, from 0.1.6 (public on 5 December 2026), are in the git history.
 
+## 0.3.22
+
+The robot's device in Home Assistant now links to the add-on's own page (its **Visit** link). At start the add-on asks the Supervisor for its slug, which differs for an install from a fork, and publishes `homeassistant://app/<slug>` as the device's `configuration_url`. The setup page opens the map editor when Home Assistant's add-on panel is opened at `/app/<slug>/map`: the panel passes that path to the page, which asks for it once.
+
+Dashboard card 0.2.2 uses both for two icons at the top right: a cog for the robot's device page and a map for the map editor.
+
 ## 0.3.21
 
 The Rooms table on the map page has one room per row and one setting per column, with one value in each cell: name, type, shown, order, suction, water, passes, mode, route, mop temperature, mop water, mop effect, floor and wood direction. The table is as wide as it needs to be and scrolls sideways, with the room names kept in view. Each column has one Save button that sends every changed room of that column in one write; a changed cell is marked until it is saved. The per-row buttons and "Save every changed floor in one edit" are gone.

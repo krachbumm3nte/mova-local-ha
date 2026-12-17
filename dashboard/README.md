@@ -15,7 +15,7 @@ It is one JavaScript file with no dependencies. It uses your Home Assistant them
 1. Copy `mova-card.js` to `/config/www/mova-card.js` on your Home Assistant. Use the File editor, Studio Code Server or Samba add-on. Create the `www` folder if it doesn't exist.
 2. Restart Home Assistant if you created the `www` folder just now; it is only picked up at start.
 3. Go to **Settings → Dashboards**, open the **⋮** menu and choose **Resources**. If you don't see Resources, turn on **Advanced mode** in your user profile first.
-4. Choose **Add resource**, enter the URL `/local/mova-card.js?v=0.2.1` and choose **JavaScript module**.
+4. Choose **Add resource**, enter the URL `/local/mova-card.js?v=0.2.2` and choose **JavaScript module**.
 5. Create a dashboard, or open an existing one. Add a view and set its type to **Panel (single card)**, so the card gets the whole width. On a phone any view type works: the card fills the screen width there.
 6. Add a card, choose **Manual** and paste:
 
@@ -28,7 +28,7 @@ It is one JavaScript file with no dependencies. It uses your Home Assistant them
 
 ### Updating
 
-Copy the new `mova-card.js` over the old one. Then change the `?v=` number in the resource URL (for example to `?v=0.2.2`), so browsers load the new file instead of their cached copy.
+Copy the new `mova-card.js` over the old one. Then change the `?v=` number in the resource URL (for example to `?v=0.2.3`), so browsers load the new file instead of their cached copy.
 
 ## Options
 
@@ -59,7 +59,7 @@ Open **Demo controls** at the bottom of the card to set each part by hand: a sce
 
 | Area | Content | Entities |
 | --- | --- | --- |
-| Header | State, battery and charging; detail line; problem banner with **Clear warning** | `vacuum`, `sensor.*_state`, `*_battery_level`, `binary_sensor.*_charging_state`, `binary_sensor.*_problem`, `sensor.*_error` |
+| Header | State, battery and charging; detail line; problem banner with **Clear warning**; a cog that opens the robot's device page and a map icon that opens the add-on's map editor (see below) | `vacuum`, `sensor.*_state`, `*_battery_level`, `binary_sensor.*_charging_state`, `binary_sensor.*_problem`, `sensor.*_error` |
 | Station | Dirty water, clean water, detergent (with the Tank B and Fluid C dosing settings), dust bag, antiscalant; where the robot is and what the base is doing; Wash mops, Dry mops, Empty bin, Dry dust bag | `sensor.*_{dirty,clean}_water_tank_status`, `*_detergent_status`, `*_dust_bag_status`, `*_antiscalant`, `*_low_water_warning`, `*_self_wash_base_status`, `*_drying_*`, `select.*_detergent_{b,c}`, `button.*` |
 | Care tab | Maintenance summary, station checks, each consumable with percentage, hours left and a reset button (asks in a popup) | `binary_sensor.*_maintenance`, `sensor.*_<part>_left`, `*_time_left`, `button.*_reset_*` |
 | Rooms tab | A floor plan of the rooms with their doors and the dock. Tap rooms (or focus one and press Enter), then **Start** cleans only those (`clean_segment`). During a run the robot is a green dot with a heading line, its room has a green outline, and finished rooms get a check mark. Without room geometry the tab shows room buttons instead | `camera.*_map` (attributes `rooms`, `floor_plan`, `vacuum_position`, `charger_position`), `vacuum` attributes |
@@ -76,6 +76,12 @@ While CleanGenius is on, the add-on makes mode, suction and humidity unavailable
 CleanGenius lets the robot choose suction, water and passes per room itself (Routine, or Deep for extra passes). It is optional: with it Off, you set mode, suction and humidity yourself. The add-on only lets you change it while no task is open. A paused or interrupted cleaning counts as open until you press Stop. The note under each control tells you why it is locked.
 
 The History tab reads station steps and problems from Home Assistant's recorder. It asks only when you open the tab, and again a few seconds after one of those entities changes while the tab is open. Entities excluded from the recorder are missing from the timeline. The recorder keeps 10 days by default (`purge_keep_days`).
+
+## Links to the device page and the map editor
+
+The cog at the top right opens the robot's device page in Home Assistant (Settings → Devices), the page you otherwise reach through the vacuum's **⋮** menu and **Device info**. The map icon opens the add-on's map editor. Ctrl-click or a long press opens either one in a new tab.
+
+The map icon needs add-on 0.3.22 or later. The add-on publishes its own page as the device's link (the **Visit** link on the device page), with the slug of the copy you installed, so a fork works too. With an older add-on, the icon works only while the add-on is shown in the sidebar. Otherwise a tap says to update the add-on. On current Home Assistant the icon opens the map editor directly. On a Home Assistant without the `app` panel it opens the add-on's setup page, which links to the map editor.
 
 ## Rooms seen in a mirror
 

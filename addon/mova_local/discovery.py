@@ -110,6 +110,7 @@ class Discovery:
         """ctx: the provider Context (provider.py), shared with web; without one, no providers (0.1.9).
         photos: the photo_export.PhotoExport when `photo_export` is on: its image and event entities."""
         self.photos = photos
+        self.panel_url = None  # the add-on's panel (__main__.panel_url): the device's configuration_url
         self.cfg, self.broker, self.robot, self.store, self.extras, self.voices = cfg, broker, robot, store, extras, voices
         self.forward = forward  # saved map (upload /9) and newest live frame (ENTITIES §6)
         self._map = (None, None)  # (saved-map Frame, SavedMap or None built from it)
@@ -208,6 +209,8 @@ class Discovery:
                   "model": self.cfg.device_model}
         if self.robot.firmware:
             device["sw_version"] = self.robot.firmware
+        if self.panel_url:
+            device["configuration_url"] = self.panel_url
         return device
 
     def configs(self, did):

@@ -29,6 +29,7 @@ import json
 import logging
 import math
 import os
+import re
 import signal
 import socket
 import sys
@@ -137,6 +138,16 @@ async def supervisor_get(path):
         log.warning("Supervisor %s failed: %s", path, type(e).__name__)
         return None
     return data if isinstance(data, dict) else None
+
+
+SLUG = re.compile(r"[a-z0-9_]{1,64}")
+
+
+def panel_url(info):
+    """This add-on's Home Assistant panel as a device configuration_url, from a Supervisor /addons/self/info answer
+    (its slug: the fork's differs from the original's), or None. The dashboard card's map icon reads it."""
+    slug = info.get("slug") if isinstance(info, dict) else None
+    return f"homeassistant://app/{slug}" if isinstance(slug, str) and SLUG.fullmatch(slug) else None
 
 
 def _resolves(host):
@@ -722,16 +733,19 @@ async def start(cfg, root, host=None):
                               lambda method, params: robot.call(method, params, web.COMMAND_TIMEOUT, DEBUG),
                               camera, app.extras, app.say, forward.saved_map_file, ctx=ctx, device_ip=cfg.device_ip)
     app.held.add((cfg.web_port, "tcp"))
+    panel = panel_url(await supervisor_get("/addons/self/info")) if cfg.mqtt_host and not setup_mode else None
     if cfg.mqtt_host and not setup_mode:  # RULES §2: empty = no discovery entities
         app.discovery = Discovery(cfg, broker, robot, store, app.extras, voices.Voices(robot, cfg), forward, ctx=ctx,
                                   photos=app.photo_export)
         app.extras.rooms = app.discovery._room_ids  # F9: room schedules need the map's room ids
+        app.discovery.panel_url = panel
         app.discovery.start()
     for x in app.extra:
         if cfg.mqtt_host and not setup_mode:
             x.discovery = Discovery(x.cfg, x.broker, x.robot, x.store, x.extras, voices.Voices(x.robot, x.cfg),
                                     x.forward, ctx=x.ctx, photos=x.photo_export)
             x.extras.rooms = x.discovery._room_ids
+            x.discovery.panel_url = panel
             x.discovery.start()
     return app
 

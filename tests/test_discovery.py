@@ -8,7 +8,9 @@ import pytest
 from conftest import DID, MODEL, UID, Client
 from test_cloud_api import CTRL, RESULT, ROBOT_STATUS, app_ctx, ctrl, dumps, reply, run
 
+from mova_local import __main__ as entry
 from mova_local import discovery
+from mova_local.discovery import Discovery
 from mova_local import mqtt_codec as m
 
 BASE = f"mova_local/{DID}"
@@ -219,3 +221,23 @@ def test_no_mqtt_host_no_discovery(tls_files, tmp_path):
         async with app_ctx(tls_files, tmp_path, robot=False) as (app, c, aport, bport):
             assert app.discovery is None
     run(go())
+
+
+# ---------------------------------------------------------------- the add-on's panel as configuration_url
+
+@pytest.mark.parametrize("info, url", [
+    ({"slug": "mova_local"}, "homeassistant://app/mova_local"),
+    ({"slug": "5f2a1b9c_mova_local"}, "homeassistant://app/5f2a1b9c_mova_local"),  # installed from a fork
+    ({"slug": "../x"}, None), ({"slug": "A b"}, None), ({"slug": ""}, None), ({"slug": 3}, None), ({}, None), (None, None),
+])
+def test_panel_url_from_the_supervisor_slug(info, url):
+    assert entry.panel_url(info) == url
+
+
+def test_device_block_carries_the_panel_only_when_known():
+    from types import SimpleNamespace
+    me = SimpleNamespace(cfg=SimpleNamespace(device_name="MOVA", manufacturer="MOVA", device_model="m"),
+                         robot=SimpleNamespace(firmware=None), panel_url=None)
+    assert "configuration_url" not in Discovery._device(me, "d1")
+    me.panel_url = "homeassistant://app/mova_local"
+    assert Discovery._device(me, "d1")["configuration_url"] == "homeassistant://app/mova_local"

@@ -640,7 +640,27 @@ function wire() {
   for (const [id, fn] of Object.entries(INPUTS)) $(id).addEventListener("input", fn);
 }
 
+// A link to this add-on's Home Assistant panel with "/map" after it (as the dashboard card's map icon gives) opens the
+// map page. The panel keeps that tail out of the frame's address and tells it only to a page that subscribes, so the
+// page subscribes once, without asking for kiosk mode or the safe-area handling (it changes nothing else), and
+// unsubscribes after the first answer.
+function onPanelProperties(e) {
+  const d = e.data;
+  if (e.source !== window.parent || !d || d.type !== "home-assistant/properties") return;
+  window.removeEventListener("message", onPanelProperties);
+  window.parent.postMessage({type: "home-assistant/unsubscribe-properties"}, "*");
+  const path = d.route && typeof d.route.path === "string" ? d.route.path : "";
+  if (path === "/map" || path === "/map/") location.replace("map");
+}
+
+function askPanelRoute() {
+  if (window.parent === window) return;  // opened on its own, not in the panel
+  window.addEventListener("message", onPanelProperties);
+  window.parent.postMessage({type: "home-assistant/subscribe-properties"}, "*");
+}
+
 async function load() {
+  askPanelRoute();
   wire();
   await refresh();
 }
